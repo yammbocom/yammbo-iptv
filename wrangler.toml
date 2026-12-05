@@ -4,8 +4,13 @@ compatibility_date = "2026-04-27"
 workers_dev = false
 
 # No account_id on purpose (public repo): deploy.sh exports it at deploy time.
-# Only /iptv/* : the rest of tv.yammbo.com stays on the origin.
-routes = [{ pattern = "tv.yammbo.com/iptv/*", zone_name = "yammbo.com" }]
+# Only /iptv/* : the rest of the site stays on the origin.
+# yammbo.tv is the canonical host; tv.yammbo.com stays for already-installed APKs.
+routes = [
+  { pattern = "tv.yammbo.com/iptv/*", zone_name = "yammbo.com" },
+  { pattern = "yammbo.tv/iptv/*", zone_name = "yammbo.tv" },
+  { pattern = "www.yammbo.tv/iptv/*", zone_name = "yammbo.tv" },
+]
 
 tail_consumers = [{ service = "yammbo-tail" }]
 
