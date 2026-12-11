@@ -1,0 +1,1 @@
+{"probed":12458,"ok":7392,"failures":{"error":559,"http_status":1995,"no_m3u":83,"no_cors_playlist":1995,"no_cors_variant":71,"timeout":326,"insecure_variant":6,"no_cors_segment":17,"head_not_hls":10,"insecure_redirect":1,"insecure_segment":3}}
