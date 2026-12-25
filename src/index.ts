@@ -17,10 +17,13 @@ interface Channel {
   country: string | null;
   categories: string[];
   logo: string | null;
-  // ISO 639-3 codes, network and HD flag (absent in data built before 1.1.0).
+  // ISO 639-3 codes, network and quality flags (older data may lack them).
   languages?: string[];
   network?: string | null;
   hd?: boolean;
+  full_hd?: boolean;
+  quality?: string | null;
+  height?: number | null;
   website: string | null;
   streams: Stream[];
 }
@@ -37,6 +40,8 @@ interface CatalogDef {
   name: string;
   // iptv-org category ids; null = every channel.
   categories: string[] | null;
+  // Minimum best-stream height (720, 1080...) when the catalog filters by quality.
+  minHeight?: number;
 }
 
 interface Catalog extends CatalogDef {
@@ -67,7 +72,10 @@ const CORS = {
 };
 
 // Catalogs by channel type. Channels are matched by iptv-org category id.
+// The first two show only channels whose best working stream is 1080p/720p+.
 const TYPE_CATALOGS: CatalogDef[] = [
+  { id: 'iptv-fullhd', name: 'Full HD 1080p', categories: null, minHeight: 1080 },
+  { id: 'iptv-hd', name: 'HD 720p o más', categories: null, minHeight: 720 },
   { id: 'iptv-movies', name: 'Cine y series', categories: ['movies', 'series', 'classic', 'comedy'] },
   { id: 'iptv-sports', name: 'Deportes', categories: ['sports', 'outdoor', 'auto'] },
   { id: 'iptv-news', name: 'Noticias', categories: ['news', 'business', 'weather'] },
@@ -217,13 +225,38 @@ async function loadIndex(env: Env): Promise<Index> {
   return index;
 }
 
+function qualityHeight(q?: string | null): number {
+  if (!q) return 0;
+  if (/\b(4k|uhd)\b/i.test(q)) return 2160;
+  const m = /(\d+)/.exec(q);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function channelHeight(c: Channel): number {
+  if (typeof c.height === 'number' && c.height > 0) return c.height;
+  if (typeof c.quality === 'string') {
+    const h = qualityHeight(c.quality);
+    if (h > 0) return h;
+  }
+  let best = 0;
+  for (const s of c.streams || []) best = Math.max(best, qualityHeight(s.quality));
+  return best;
+}
+
+function channelQuality(c: Channel): string | null {
+  if (typeof c.quality === 'string' && c.quality) return c.quality;
+  for (const s of c.streams || []) if (s.quality) return s.quality;
+  return null;
+}
+
 function hasLang(c: Channel, lang: string): boolean {
   return !!c.languages && c.languages.includes(lang);
 }
 
 function featuredScore(c: Channel): number {
+  const h = channelHeight(c);
   return (hasLang(c, 'spa') ? 4 : 0) + (hasLang(c, 'eng') ? 2 : 0) + (c.network ? 2 : 0) +
-    (c.hd ? 1 : 0) + (c.country && FEATURED_COUNTRIES.has(c.country) ? 1 : 0);
+    (h >= 1080 ? 3 : h >= 720 ? 1 : 0) + (c.country && FEATURED_COUNTRIES.has(c.country) ? 1 : 0);
 }
 
 // Spanish first, then English, then the rest; HD first within each group.
@@ -243,7 +276,7 @@ function byName(a: Channel, b: Channel): number {
 }
 
 function byLanguageThenHd(a: Channel, b: Channel): number {
-  return langRank(a) - langRank(b) || Number(!!b.hd) - Number(!!a.hd) || byName(a, b);
+  return langRank(a) - langRank(b) || channelHeight(b) - channelHeight(a) || byName(a, b);
 }
 
 // Runs once per data load: sorted lists and genre options of every catalog.
@@ -260,7 +293,12 @@ function buildCatalogs(data: Data): Map<string, Catalog> {
 
   for (const def of TYPE_CATALOGS) {
     const cats = def.categories;
-    const list = cats ? data.channels.filter((c) => c.categories.some((k) => cats.includes(k))) : data.channels;
+    const minHeight = def.minHeight ?? 0;
+    const list = data.channels.filter((c) => {
+      if (cats && !c.categories.some((k) => cats.includes(k))) return false;
+      if (minHeight > 0 && channelHeight(c) < minHeight) return false;
+      return true;
+    });
     defs.push({ def, list: [...list].sort(byLanguageThenHd) });
   }
 
@@ -294,7 +332,7 @@ function countryName(ix: Index, c: Channel): string {
 }
 
 function description(ix: Index, c: Channel): string {
-  return [countryName(ix, c), genresOf(ix, c).join(', ')].filter(Boolean).join(' · ');
+  return [countryName(ix, c), genresOf(ix, c).join(', '), channelQuality(c)].filter(Boolean).join(' · ');
 }
 
 function buildManifest(ix: Index) {
@@ -306,10 +344,10 @@ function buildManifest(ix: Index) {
   }));
   return {
     id: 'com.yammbo.iptv',
-    version: '1.1.0',
+    version: '1.2.0',
     name: 'Yammbo TV en vivo',
     description:
-      'Canales de TV en vivo por tipo: destacados, cine y series, deportes, noticias, infantil, música y más, filtrables por país. Son emisiones públicas listadas por iptv-org; el vídeo llega directamente desde cada canal.',
+      'Canales de TV en vivo por tipo y calidad (Full HD 1080p, HD 720p o más): destacados, cine y series, deportes, noticias, infantil, música y más, filtrables por país. Son emisiones públicas listadas por iptv-org; el vídeo llega directamente desde cada canal.',
     resources: ['catalog', 'meta', 'stream'],
     types: ['tv'],
     idPrefixes: [ID_PREFIX],
@@ -348,7 +386,7 @@ function toMeta(ix: Index, c: Channel) {
     id: ID_PREFIX + c.id,
     type: 'tv',
     name: c.name,
-    releaseInfo: 'En vivo',
+    releaseInfo: channelQuality(c) ? `En vivo · ${channelQuality(c)}` : 'En vivo',
     poster: c.logo ?? undefined,
     posterShape: 'square',
     logo: c.logo ?? undefined,

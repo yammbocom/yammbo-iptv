@@ -138,61 +138,113 @@ function isM3u8Path(url) {
   }
 }
 
+function parseVariants(text, base) {
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+    let uri = null;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j] && !lines[j].startsWith('#')) {
+        uri = lines[j];
+        break;
+      }
+    }
+    if (!uri) continue;
+    let url;
+    try {
+      url = new URL(uri, base);
+    } catch {
+      continue;
+    }
+    const res = /[\s,]RESOLUTION=(\d+)x(\d+)/i.exec(lines[i]);
+    const bw = /[\s,]BANDWIDTH=(\d+)/i.exec(lines[i]);
+    out.push({
+      url,
+      height: res ? parseInt(res[2], 10) : null,
+      width: res ? parseInt(res[1], 10) : null,
+      bandwidth: bw ? parseInt(bw[1], 10) : 0,
+    });
+  }
+  return out;
+}
+
+async function checkSegment(text, base) {
+  const segUri = firstUri(text);
+  if (!segUri) throw new Fail('no_m3u');
+  let seg;
+  try {
+    seg = new URL(segUri, base);
+  } catch {
+    throw new Fail('error');
+  }
+  if (seg.protocol !== 'https:') throw new Fail('insecure_segment');
+  const { res } = await get(seg.href, { readBody: false, cors: 'no_cors_segment' });
+  if (res.status !== 200 && res.status !== 206) throw new Fail('http_status');
+}
+
 async function probe(url) {
   try {
     let { text, base } = await checkPlaylist(url, 'no_cors_playlist');
+    let height = null;
     if (text.includes('#EXT-X-STREAM-INF')) {
-      const lines = text.split(/\r?\n/).map((l) => l.trim());
-      const i = lines.findIndex((l) => l.startsWith('#EXT-X-STREAM-INF'));
-      let uri = null;
-      for (let j = i + 1; j < lines.length; j++) {
-        if (lines[j] && !lines[j].startsWith('#')) {
-          uri = lines[j];
+      const variants = parseVariants(text, base)
+        .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || b.bandwidth - a.bandwidth);
+      if (variants.length === 0) throw new Fail('no_m3u');
+      let lastError = null;
+      let found = null;
+      // Highest resolution first; fall back to lower variants only if a higher
+      // one fails CORS or its first segment does not respond.
+      for (const variant of variants) {
+        try {
+          if (variant.url.protocol !== 'https:') throw new Fail('insecure_variant');
+          const checked = await checkPlaylist(variant.url.href, 'no_cors_variant');
+          await checkSegment(checked.text, checked.base);
+          found = variant;
           break;
+        } catch (e) {
+          lastError = e;
         }
       }
-      if (!uri) throw new Fail('no_m3u');
-      let variant;
-      try {
-        variant = new URL(uri, base);
-      } catch {
-        throw new Fail('error');
-      }
-      if (variant.protocol !== 'https:') throw new Fail('insecure_variant');
-      ({ text, base } = await checkPlaylist(variant.href, 'no_cors_variant'));
+      if (!found) throw lastError || new Fail('no_m3u');
+      height = found.height;
+    } else {
+      await checkSegment(text, base);
     }
-    const segUri = firstUri(text);
-    if (!segUri) throw new Fail('no_m3u');
-    let seg;
-    try {
-      seg = new URL(segUri, base);
-    } catch {
-      throw new Fail('error');
-    }
-    if (seg.protocol !== 'https:') throw new Fail('insecure_segment');
-    const { res } = await get(seg.href, { readBody: false, cors: 'no_cors_segment' });
-    if (res.status !== 200 && res.status !== 206) throw new Fail('http_status');
     // The web player (stremio-video getContentType) first sends a CORS HEAD to
     // the stream URL and only uses hls.js when the content-type is exactly
     // this; anything else goes to <video src>, which Chrome can't play.
     // .m3u8 paths skip it: browsers with native HLS fall back to <video src>
     // and the rest get hls.js without the HEAD (Yammbo-Tv-web
     // patches/getContentType.yambo-hls.js, same isM3u8Path test).
-    if (isM3u8Path(url)) return { ok: true };
+    if (isM3u8Path(url)) return { ok: true, height };
     const head = await get(url, { readBody: false, cors: 'no_cors_head', method: 'HEAD' });
     if (!head.res.ok) throw new Fail('head_status');
     if (head.res.headers.get('content-type') !== 'application/vnd.apple.mpegurl') {
       throw new Fail('head_not_hls');
     }
-    return { ok: true };
+    return { ok: true, height };
   } catch (e) {
     return { ok: false, reason: e instanceof Fail ? e.reason : 'error' };
   }
 }
 
 function qualityNum(q) {
-  const m = /(\d+)/.exec(q || '');
+  if (!q) return null;
+  if (/\b(4k|uhd)\b/i.test(q)) return 2160;
+  const m = /(\d+)/.exec(q);
   return m ? parseInt(m[1], 10) : null;
+}
+
+function effectiveHeight(s) {
+  return Math.max(qualityNum(s.quality) ?? 0, s.probedHeight ?? 0);
+}
+
+function effectiveQuality(s) {
+  const api = qualityNum(s.quality);
+  const probed = s.probedHeight ?? 0;
+  if (probed > (api ?? 0)) return `${probed}p`;
+  return s.quality || (probed > 0 ? `${probed}p` : null);
 }
 
 function shuffle(arr) {
@@ -263,7 +315,7 @@ async function main() {
       if (r.ok) {
         okCount++;
         if (!okByChannel.has(s.channel)) okByChannel.set(s.channel, []);
-        okByChannel.get(s.channel).push(s);
+        okByChannel.get(s.channel).push({ ...s, probedHeight: r.height ?? null });
       } else {
         failures[r.reason] = (failures[r.reason] || 0) + 1;
       }
@@ -301,18 +353,12 @@ async function main() {
   let keptStreams = 0;
   for (const [id, list] of okByChannel) {
     const c = chById.get(id);
-    list.sort((a, b) => {
-      const qa = qualityNum(a.quality);
-      const qb = qualityNum(b.quality);
-      if (qa === qb) return 0;
-      if (qa === null) return 1;
-      if (qb === null) return -1;
-      return qb - qa;
-    });
+    list.sort((a, b) => effectiveHeight(b) - effectiveHeight(a));
     const kept = list
       .slice(0, MAX_STREAMS_PER_CHANNEL)
-      .map((s) => ({ url: s.url, quality: s.quality || null, title: s.title || null }));
+      .map((s) => ({ url: s.url, quality: effectiveQuality(s), title: s.title || null }));
     keptStreams += kept.length;
+    const bestHeight = effectiveHeight(list[0]);
     const cats = (c.categories || []).filter((k) => catNames[k]);
     for (const k of cats) usedCats[k] = catNames[k];
     if (c.country && countryNames[c.country]) usedCountries[c.country] = countryNames[c.country];
@@ -325,7 +371,10 @@ async function main() {
       languages: languagesOf(id),
       network: c.network || null,
       // `list` is sorted best quality first.
-      hd: (qualityNum(list[0].quality) ?? 0) >= 720,
+      quality: kept[0]?.quality ?? null,
+      height: bestHeight || null,
+      hd: bestHeight >= 720,
+      full_hd: bestHeight >= 1080,
       website: c.website || null,
       streams: kept,
     });
@@ -340,6 +389,8 @@ async function main() {
       probed: candidates.length,
       ok_streams: okCount,
       channels: out.length,
+      hd_channels: out.filter((c) => c.hd).length,
+      full_hd_channels: out.filter((c) => c.full_hd).length,
     },
     categories: usedCats,
     countries: usedCountries,
