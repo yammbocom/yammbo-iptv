@@ -157,8 +157,8 @@ function parseVariants(text, base) {
     } catch {
       continue;
     }
-    const res = /[\s,]RESOLUTION=(\d+)x(\d+)/i.exec(lines[i]);
-    const bw = /[\s,]BANDWIDTH=(\d+)/i.exec(lines[i]);
+    const res = /(?:^|[:,])RESOLUTION=(\d+)x(\d+)/i.exec(lines[i]);
+    const bw = /(?:^|[:,])BANDWIDTH=(\d+)/i.exec(lines[i]);
     out.push({
       url,
       height: res ? parseInt(res[2], 10) : null,
