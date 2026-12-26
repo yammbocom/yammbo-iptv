@@ -84,6 +84,7 @@ function entries(xml) {
 }
 
 async function duration(videoId) {
+  if (process.env.SKIP_DURATION) return 0;
   const html = await get(`https://www.youtube.com/watch?v=${videoId}`);
   if (html) {
     const m = /"lengthSeconds":"(\d+)"/.exec(html);
@@ -110,6 +111,8 @@ async function duration(videoId) {
   }
 }
 
+const EXTRA_TITLE = /\b(trailer|teaser|featurette|behind the scenes|interview|first look|clip|short|promo|preview)\b/i;
+
 async function embeddable(videoId) {
   const url =
     'https://www.youtube.com/oembed?format=json&url=' +
@@ -129,8 +132,11 @@ async function main() {
     let kept = 0;
     for (const entry of entries(xml)) {
       if (kept >= MAX_PER_CHANNEL) break;
+      if (EXTRA_TITLE.test(entry.title)) continue;
       const secs = await duration(entry.videoId);
-      if (!secs || secs < ch.min) continue;
+      // Datacenter runners usually cannot read duration; only reject a short
+      // video when the duration was actually known.
+      if (secs && secs < ch.min) continue;
       if (!(await embeddable(entry.videoId))) continue;
       const thumb = `https://i.ytimg.com/vi/${entry.videoId}/hqdefault.jpg`;
       all.push({
