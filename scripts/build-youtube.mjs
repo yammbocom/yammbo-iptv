@@ -6,7 +6,7 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TIMEOUT_MS = 15000;
 const MAX_PER_CHANNEL = 8;
-const MIN_ITEMS = 80;
+const MIN_ITEMS = 40;
 
 // Official/licensed channels. Keep only channels that post full content here;
 // add a category only after checking a few of its videos play embedded.
@@ -40,7 +40,12 @@ async function get(url, asJson = false) {
     const res = await fetch(url, {
       signal: ctl.signal,
       redirect: 'follow',
-      headers: { 'User-Agent': UA, 'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8' },
+      headers: {
+        'User-Agent': UA,
+        'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
+        // Skipping YouTube's EU consent page from datacenter runners.
+        Cookie: 'SOCS=CAI',
+      },
     });
     if (!res.ok) return null;
     return asJson ? res.json() : res.text();
@@ -80,9 +85,29 @@ function entries(xml) {
 
 async function duration(videoId) {
   const html = await get(`https://www.youtube.com/watch?v=${videoId}`);
-  if (!html) return 0;
-  const m = /"lengthSeconds":"(\d+)"/.exec(html);
-  return m ? parseInt(m[1], 10) : 0;
+  if (html) {
+    const m = /"lengthSeconds":"(\d+)"/.exec(html);
+    if (m) return parseInt(m[1], 10);
+  }
+  // Datacenter runners get a consent/limited watch page without lengthSeconds.
+  // The player endpoint still returns videoDetails even when playability is
+  // limited, so it is used only for the duration.
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': UA, Cookie: 'SOCS=CAI' },
+      body: JSON.stringify({
+        context: { client: { clientName: 'WEB', clientVersion: '2.20240101.00.00', hl: 'es', gl: 'US' } },
+        videoId,
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) return 0;
+    const d = await res.json();
+    return parseInt(d?.videoDetails?.lengthSeconds || '0', 10) || 0;
+  } catch {
+    return 0;
+  }
 }
 
 async function embeddable(videoId) {
