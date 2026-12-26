@@ -128,7 +128,7 @@ async function ytMetaById(videoId: string, type: string) {
       const m = await o.json();
       return {
         id: pump(videoId), type, name: m.title || 'YouTube', poster: m.thumbnail_url,
-        posterShape: 'landscape', description: 'YouTube · oficial · Gratis con anuncios',
+        posterShape: 'landscape', background: m.thumbnail_url, description: 'YouTube · oficial · Gratis con anuncios',
         releaseInfo: 'YouTube', genres: ['YouTube'],
       };
     }
