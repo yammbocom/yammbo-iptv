@@ -337,9 +337,9 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
 
   let m = /^\/catalog\/(movie|series)\/(.+?)(?:\/([^/]+))?\.json$/.exec(path);
   if (m) {
-    const cat = CATALOGS.find((c) => c.id === m[1]);
+    const cat = CATALOGS.find((c) => c.id === m[2] && c.type === m[1]);
     if (!cat) return json({ metas: [] }, 404);
-    const extra = new URLSearchParams(m[2] || '');
+    const extra = new URLSearchParams(m[3] || '');
     try {
       let metas = [];
       if (cat.yt) metas = await ytCatalog(cat.yt, extra);
