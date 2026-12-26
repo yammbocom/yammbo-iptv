@@ -54,7 +54,8 @@ function isData(d: any): boolean {
 async function ytData(env: Env): Promise<any> {
   if (memo.data && Date.now() - memo.at < 10 * 60 * 1000) return memo.data;
   const cache = caches.default;
-  const key = new Request(env.YT_DATA_URL);
+  // Bump with the file format, so a new Worker never reads the old shape.
+  const key = new Request(`${env.YT_DATA_URL}?format=2`);
   const hit = await cache.match(key);
   if (hit) {
     const d = await hit.json().catch(() => null);
@@ -373,7 +374,7 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
     const extra = new URLSearchParams(m[3] || '');
     try {
       const metas = cat.yt ? await ytCatalog(cat.yt, extra) : pageOf(CLASSICS, extra).map(classicMeta);
-      return json({ metas }, 200, CACHE_TTL);
+      return json({ metas }, 200, metas.length ? CACHE_TTL : 60);
     } catch (e) {
       console.error('extras catalog', e);
       return json({ metas: [] }, 200);
