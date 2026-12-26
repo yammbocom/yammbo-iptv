@@ -32,14 +32,16 @@ const CATALOGS = [
   { id: 'extra-legal', name: 'Servicios gratis legales', type: 'movie', legal: true },
 ];
 
+const favicon = (domain) => `https://www.google.com/s2/favicons?domain=${domain}&sz=256`;
+
 const LEGAL = [
-  { id: 'legal-pluto', name: 'Pluto TV', url: 'https://pluto.tv/latam/movies/', desc: 'Películas y series gratis con anuncios (Latinoamérica).', poster: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3a/Pluto_TV_logo_2020.svg/512px-Pluto_TV_logo_2020.svg.png' },
-  { id: 'legal-tubi', name: 'Tubi', url: 'https://www.tubi.tv', desc: 'Películas y series gratis con anuncios (México y otros países).', poster: null },
-  { id: 'legal-vix', name: 'ViX', url: 'https://vix.com', desc: 'Películas, series y TV gratis con anuncios en español.', poster: null },
-  { id: 'legal-plex', name: 'Plex gratis', url: 'https://www.plex.tv/watch-free/', desc: 'Películas y canales gratis con anuncios.', poster: null },
-  { id: 'legal-rtve', name: 'RTVE Play', url: 'https://www.rtve.es/play/', desc: 'Catálogo público gratis de RTVE (España).', poster: null },
-  { id: 'legal-retina', name: 'Retina Latina', url: 'https://retinalatina.org', desc: 'Cine latinoamericano público y gratuito.', poster: null },
-  { id: 'legal-rakuten', name: 'Rakuten TV (gratis)', url: 'https://www.rakuten.tv', desc: 'Sección gratuita con anuncios.', poster: null },
+  { id: 'legal-pluto', name: 'Pluto TV', url: 'https://pluto.tv/latam/movies/', desc: 'Películas y series gratis con anuncios (Latinoamérica).', poster: favicon('pluto.tv') },
+  { id: 'legal-tubi', name: 'Tubi', url: 'https://www.tubi.tv', desc: 'Películas y series gratis con anuncios (México y otros países).', poster: favicon('tubi.tv') },
+  { id: 'legal-vix', name: 'ViX', url: 'https://vix.com', desc: 'Películas, series y TV gratis con anuncios en español.', poster: favicon('vix.com') },
+  { id: 'legal-plex', name: 'Plex gratis', url: 'https://www.plex.tv/watch-free/', desc: 'Películas y canales gratis con anuncios.', poster: favicon('plex.tv') },
+  { id: 'legal-rtve', name: 'RTVE Play', url: 'https://www.rtve.es/play/', desc: 'Catálogo público gratis de RTVE (España).', poster: favicon('rtve.es') },
+  { id: 'legal-retina', name: 'Retina Latina', url: 'https://retinalatina.org', desc: 'Cine latinoamericano público y gratuito.', poster: favicon('retinalatina.org') },
+  { id: 'legal-rakuten', name: 'Rakuten TV (gratis)', url: 'https://www.rakuten.tv', desc: 'Sección gratuita con anuncios.', poster: favicon('rakuten.tv') },
 ];
 
 const EXTRACTORS = [
