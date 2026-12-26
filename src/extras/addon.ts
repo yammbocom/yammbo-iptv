@@ -45,10 +45,10 @@ const LEGAL = [
 ];
 
 const EXTRACTORS = [
-  { id: 'cuevana', label: 'Cuevana', fn: cuevanaStreams },
   { id: 'pelisplus', label: 'PelisPlus', fn: pelisplusStreams },
   { id: 'lamovie', label: 'LaMovie', fn: lamovieStreams },
   { id: 'latanime', label: 'Latanime', fn: latanimeStreams },
+  { id: 'cuevana', label: 'Cuevana', fn: cuevanaStreams },
 ];
 
 let memo = { data: null as any, at: 0 };
@@ -285,7 +285,15 @@ async function comxStreams(parsed: any) {
         behaviorHints: {
           yammboFree: true,
           yammboQuality: s.quality || null,
-          ...(s.headers ? { proxyHeaders: { request: s.headers } } : {}),
+          ...(s.headers ? {
+            proxyHeaders: {
+              request: s.headers,
+              // HLS servers often name the playlist master.txt/.urlset. The
+              // player trusts this response header and does not send a CORS
+              // HEAD that would fail and fall back to <video>.
+              response: { 'content-type': 'application/vnd.apple.mpegurl' },
+            },
+          } : {}),
         },
       });
       if (out.length >= MAX_TOTAL_STREAMS) return out;
