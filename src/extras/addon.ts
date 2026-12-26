@@ -28,7 +28,7 @@ const CATALOGS = [
   { id: 'extra-yt-anime', name: 'Anime oficial', type: 'series', yt: 'anime' },
   { id: 'extra-yt-series', name: 'Series y telenovelas', type: 'series', yt: 'series' },
   { id: 'extra-yt-docs', name: 'Documentales', type: 'movie', yt: 'docs' },
-  { id: 'extra-archive', name: 'Clásicos de dominio público', type: 'movie', archive: true },
+  { id: 'extra-archive', name: 'Cine clásico de dominio público', type: 'movie', archive: true },
   { id: 'extra-legal', name: 'Servicios gratis legales', type: 'movie', legal: true },
 ];
 
@@ -149,9 +149,10 @@ async function archiveCatalog(extra: URLSearchParams) {
   const skip = Math.max(0, parseInt(extra.get('skip') || '0', 10) || 0);
   const page = Math.floor(skip / 100) + 1;
   const search = (extra.get('search') || '').trim();
+  const playable = 'AND (format:"MPEG4" OR format:"h.264" OR format:"WebM")';
   const q = search
-    ? `mediatype:movies AND licenseurl:* AND (title:(${search}) OR description:(${search}))`
-    : 'mediatype:movies AND licenseurl:* AND (collection:feature_films OR collection:moviesandfilms OR collection:publicmovies OR collection:classic_movies)';
+    ? `mediatype:movies AND licenseurl:* ${playable} AND (title:(${search}) OR description:(${search}))`
+    : `mediatype:movies AND licenseurl:* AND collection:feature_films ${playable}`;
   const params = new URLSearchParams({
     q,
     rows: '100',
