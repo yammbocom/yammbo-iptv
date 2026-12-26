@@ -299,7 +299,7 @@ async function hlsProxy(request: Request): Promise<Response> {
   try {
     const res = await fetch(url, { headers, redirect: 'follow' });
     const ct = String(res.headers.get('content-type') || '');
-    const base = new URL(request.url).origin;
+    const base = new URL(request.url).origin + '/extras';
     if (/mpegurl|\.m3u8|\.txt|\.urlset/i.test(ct) || /\.(m3u8|txt|urlset)(\?|$)/i.test(url)) {
       const text = await res.text();
       if (text.includes('#EXTM3U')) {
@@ -307,9 +307,9 @@ async function hlsProxy(request: Request): Promise<Response> {
         const out = text.split(/\r?\n/).map((line) => {
           const t = line.trim();
           if (!t) return line;
-          if (t.startsWith('#EXT-X-KEY') || t.startsWith('#EXT-X-MAP')) {
-            return line.replace(/URI="([^"]+)"/, (_, u) => {
-              try { return `URI="${proxied(new URL(u, finalUrl).href, referer, origin, base)}"`; } catch { return _; }
+          if (t.startsWith('#') && t.includes('URI="')) {
+            return line.replace(/URI="([^"]+)"/g, (match, u) => {
+              try { return `URI="${proxied(new URL(u, finalUrl).href, referer, origin, base)}"`; } catch { return match; }
             });
           }
           if (t.startsWith('#')) return line;
