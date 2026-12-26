@@ -237,12 +237,13 @@ function numberEpisodes(eps) {
   return out.sort((a, b) => a.n - b.n);
 }
 
-async function seriesItem(s) {
+const MIN_EPISODES = 4;
+
+async function seriesItem(s, blocked) {
   const videos = [];
-  let blocked = 0;
   let unanswered = 0;
   for (const list of s.lists) {
-    let eps = (await listVideos(`https://www.youtube.com/playlist?list=${list.pl}`)).filter(
+    const eps = (await listVideos(`https://www.youtube.com/playlist?list=${list.pl}`)).filter(
       (v) =>
         v.duration >= s.min &&
         v.duration <= (s.max || 5400) &&
@@ -253,9 +254,10 @@ async function seriesItem(s) {
     // Single episodes get blocked inside a clean list, so each one is asked.
     // No answer keeps the episode: a network blip must not punch holes.
     const status = await pool(eps, (v) => embedStatus(v.id));
-    blocked += status.filter((x) => x && x !== 'OK').length;
-    unanswered += status.filter((x) => !x).length;
-    eps = eps.filter((_, i) => !status[i] || status[i] === 'OK');
+    eps.forEach((v, i) => {
+      if (!status[i]) unanswered++;
+      else if (status[i] !== 'OK') blocked.add(v.id);
+    });
     // One list can hold several seasons, told apart by the video title.
     const seasons = new Map();
     for (const v of eps) {
@@ -263,11 +265,12 @@ async function seriesItem(s) {
       seasons.set(season, [...(seasons.get(season) || []), v]);
     }
     for (const [season, group] of seasons) {
-      for (const v of numberEpisodes(group)) videos.push({ id: v.id, s: season, e: v.n, d: v.duration });
+      // Numbered with the blocked ones in place: their numbers stay taken.
+      for (const v of numberEpisodes(group)) if (!blocked.has(v.id)) videos.push({ id: v.id, s: season, e: v.n, d: v.duration });
     }
   }
-  console.log(`${s.category} ${s.name}: ${videos.length} capitulos (${blocked} bloqueados, ${unanswered} sin respuesta)`);
-  if (videos.length < 4) return null;
+  console.log(`${s.category} ${s.name}: ${videos.length} capitulos (${blocked.size} bloqueados, ${unanswered} sin respuesta)`);
+  if (videos.length < MIN_EPISODES) return null;
   return {
     key: s.key,
     category: s.category,
@@ -294,15 +297,18 @@ async function build(before) {
   }
   const series = [];
   for (const s of SERIES) {
-    const old = before?.series.find((x) => x.key === s.key);
+    let old = before?.series.find((x) => x.key === s.key);
     let item = null;
+    const blocked = new Set();
     try {
-      item = await seriesItem(s);
+      item = await seriesItem(s, blocked);
     } catch (e) {
       console.log(`::warning::${s.name}: ${e.message}`);
     }
+    // Blocked episodes are gone for good, not lost by this run.
+    if (old) old = { ...old, videos: old.videos.filter((v) => !blocked.has(v.id)) };
     // A half-read list must not shrink a show that was complete last time.
-    if (old && (item?.videos.length || 0) < old.videos.length * 0.8) {
+    if (old?.videos.length >= MIN_EPISODES && (item?.videos.length || 0) < old.videos.length * 0.8) {
       console.log(`::warning::${s.name}: ${item?.videos.length || 0} de ${old.videos.length}; se conserva la anterior`);
       item = old;
     }

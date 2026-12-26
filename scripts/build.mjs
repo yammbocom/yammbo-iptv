@@ -1,5 +1,5 @@
 // Builds dist/channels.json from the iptv-org API, keeping only streams that
-// a browser at https://tv.yammbo.com can actually play with hls.js
+// a browser at https://yammbo.tv can actually play with hls.js
 // (https, open CORS on playlist and segments, no required UA/Referer).
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -12,7 +12,7 @@ if (Number(process.env.UV_THREADPOOL_SIZE || 4) < 32) {
 }
 
 const API = 'https://iptv-org.github.io/api';
-const ORIGIN = 'https://tv.yammbo.com';
+const ORIGIN = 'https://yammbo.tv';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 const CONCURRENCY = Number(process.env.PROBE_CONCURRENCY) || 48;
@@ -65,7 +65,8 @@ async function get(url, { readBody, cors, method = 'GET' }) {
         method,
         redirect: 'manual',
         signal: ctl.signal,
-        headers: { Origin: tainted ? 'null' : ORIGIN, 'User-Agent': UA, Accept: '*/*' },
+        // Some stations answer 403 to any page but their own, told by Referer.
+        headers: { Origin: tainted ? 'null' : ORIGIN, Referer: `${ORIGIN}/`, 'User-Agent': UA, Accept: '*/*' },
       });
       const loc = res.headers.get('location');
       // Only the codes a browser follows; 300/304/305 end the chain as errors.
@@ -158,6 +159,8 @@ function parseVariants(text, base) {
       continue;
     }
     const res = /(?:^|[:,])RESOLUTION=(\d+)x(\d+)/i.exec(lines[i]);
+    // Chrome has no Dolby decoder: hls.js drops these variants.
+    if (/(?:^|[:,])CODECS="[^"]*\b(?:ac-3|ec-3)\b/i.test(lines[i])) continue;
     const bw = /(?:^|[:,])BANDWIDTH=(\d+)/i.exec(lines[i]);
     out.push({
       url,
@@ -190,7 +193,7 @@ async function probe(url) {
     if (text.includes('#EXT-X-STREAM-INF')) {
       const variants = parseVariants(text, base)
         .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || b.bandwidth - a.bandwidth);
-      if (variants.length === 0) throw new Fail('no_m3u');
+      if (variants.length === 0) throw new Fail('no_playable_variant');
       let lastError = null;
       let found = null;
       // Highest resolution first; fall back to lower variants only if a higher
