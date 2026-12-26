@@ -262,7 +262,81 @@ function parseComx(id: string): { type: 'movie' | 'series'; tmdb: string; season
   return null;
 }
 
-async function comxStreams(parsed: any) {
+const PROXY_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+function b64(s: string): string {
+  return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function unb64(s: string): string {
+  const p = s.replace(/-/g, '+').replace(/_/g, '/');
+  return decodeURIComponent(escape(atob(p + '='.repeat((4 - (p.length % 4)) % 4))));
+}
+
+function proxied(url: string, referer: string, origin: string, base: string): string {
+  return `${base}/hls?u=${b64(url)}&r=${b64(referer || '')}&o=${b64(origin || '')}`;
+}
+
+async function hlsProxy(request: Request): Promise<Response> {
+  const q = new URL(request.url).searchParams;
+  let url = '';
+  let referer = '';
+  let origin = '';
+  try {
+    url = unb64(q.get('u') || '');
+    referer = unb64(q.get('r') || '');
+    origin = unb64(q.get('o') || '');
+  } catch {
+    return json({ error: 'bad url' }, 400);
+  }
+  if (!/^https?:\/\//i.test(url)) return json({ error: 'bad url' }, 400);
+  const headers: Record<string, string> = { 'User-Agent': PROXY_UA, Accept: '*/*' };
+  if (referer) headers.Referer = referer;
+  if (origin) headers.Origin = origin;
+  const range = request.headers.get('Range');
+  if (range) headers.Range = range;
+  try {
+    const res = await fetch(url, { headers, redirect: 'follow' });
+    const ct = String(res.headers.get('content-type') || '');
+    const base = new URL(request.url).origin;
+    if (/mpegurl|\.m3u8|\.txt|\.urlset/i.test(ct) || /\.(m3u8|txt|urlset)(\?|$)/i.test(url)) {
+      const text = await res.text();
+      if (text.includes('#EXTM3U')) {
+        const finalUrl = res.url || url;
+        const out = text.split(/\r?\n/).map((line) => {
+          const t = line.trim();
+          if (!t) return line;
+          if (t.startsWith('#EXT-X-KEY') || t.startsWith('#EXT-X-MAP')) {
+            return line.replace(/URI="([^"]+)"/, (_, u) => {
+              try { return `URI="${proxied(new URL(u, finalUrl).href, referer, origin, base)}"`; } catch { return _; }
+            });
+          }
+          if (t.startsWith('#')) return line;
+          try { return proxied(new URL(t, finalUrl).href, referer, origin, base); } catch { return line; }
+        }).join('\n');
+        return new Response(out, {
+          headers: { ...CORS, 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' },
+        });
+      }
+    }
+    const h: Record<string, string> = {
+      ...CORS,
+      'Content-Type': ct || 'application/octet-stream',
+      'Accept-Ranges': res.headers.get('accept-ranges') || 'bytes',
+      'Cache-Control': 'no-store',
+    };
+    const cr = res.headers.get('content-range');
+    if (cr) h['Content-Range'] = cr;
+    const cl = res.headers.get('content-length');
+    if (cl) h['Content-Length'] = cl;
+    return new Response(res.body, { status: res.status, headers: h });
+  } catch (e) {
+    return json({ error: 'upstream failed' }, 502);
+  }
+}
+
+async function comxStreams(parsed: any, requestOrigin: string) {
   const calls = EXTRACTORS.map((p) => withTimeout(
     withWorkingStreams(
       Promise.resolve()
@@ -278,22 +352,18 @@ async function comxStreams(parsed: any) {
     for (const s of list || []) {
       if (!s || !s.url || seen.has(s.url)) continue;
       seen.add(s.url);
+      const ref = s.headers?.Referer || '';
+      const orig = s.headers?.Origin || '';
       out.push({
         name: provider.label,
         title: (s.title || s.quality || 'Fuente') + ' · Gratis',
-        url: s.url,
+        // The web app has no local streaming server, so proxyHeaders alone
+        // never applies. HLS goes through this Worker, which injects the
+        // Referer/Origin the hosters require.
+        url: proxied(s.url, ref, orig, requestOrigin + '/extras'),
         behaviorHints: {
           yammboFree: true,
           yammboQuality: s.quality || null,
-          ...(s.headers ? {
-            proxyHeaders: {
-              request: s.headers,
-              // HLS servers often name the playlist master.txt/.urlset. The
-              // player trusts this response header and does not send a CORS
-              // HEAD that would fail and fall back to <video>.
-              response: { 'content-type': 'application/vnd.apple.mpegurl' },
-            },
-          } : {}),
         },
       });
       if (out.length >= MAX_TOTAL_STREAMS) return out;
@@ -330,6 +400,8 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'method not allowed' }, 405);
   (globalThis as any).YT_DATA_URL = env.YT_DATA_URL;
+
+  if (path === '/hls') return hlsProxy(request);
 
   if (path === '/manifest.json') {
     return json({
@@ -391,7 +463,8 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
       if (raw.startsWith('legal:')) return json({ streams: legalStreams(raw) }, 200, 600);
       if (raw.startsWith('comx:')) {
         const parsed = parseComx(raw);
-        return parsed ? json({ streams: await comxStreams(parsed) }, 200, 600) : json({ streams: [] });
+        const origin = new URL(request.url).origin;
+        return parsed ? json({ streams: await comxStreams(parsed, origin) }, 200, 600) : json({ streams: [] });
       }
       return json({ streams: [] });
     } catch (e) {
