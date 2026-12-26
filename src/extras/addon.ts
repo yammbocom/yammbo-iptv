@@ -171,6 +171,19 @@ async function ytSeriesByKey(key: string) {
   return s ? seriesFullMeta(s) : null;
 }
 
+// IMDb id -> our own copy, so the app opens it instead of the general title page.
+// The series' id is read from its poster: kept-over entries have no other field.
+async function officialTitles() {
+  const titles: Record<string, any> = {};
+  for (const c of CLASSICS) titles[c.tt] = { type: 'movie', id: `${ID_PREFIX}archive:${c.item}` };
+  const d = await ytData({ YT_DATA_URL: (globalThis as any).YT_DATA_URL });
+  for (const s of d.series || []) {
+    const tt = /tt\d+/.exec(s.poster || '')?.[0];
+    if (tt) titles[tt] = { type: 'series', id: `${ID_PREFIX}ytlist:${s.key}`, episodes: s.videos.length };
+  }
+  return titles;
+}
+
 async function ytCatalog(cat: string, extra: URLSearchParams) {
   const d = await ytData({ YT_DATA_URL: (globalThis as any).YT_DATA_URL });
   const inCat = (x: any) => x.category === cat;
@@ -365,6 +378,15 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
       catalogs: CATALOGS.map((c) => ({ type: c.type, id: c.id, name: c.name, extra: [{ name: 'search' }, { name: 'skip' }] })),
       behaviorHints: { configurable: false, configurationRequired: false },
     }, 200, CACHE_TTL);
+  }
+
+  if (path === '/official.json') {
+    try {
+      return json({ titles: await officialTitles() }, 200, CACHE_TTL);
+    } catch (e) {
+      console.error('extras official', e);
+      return json({ titles: {} }, 503);
+    }
   }
 
   let m = /^\/catalog\/(movie|series)\/(.+?)(?:\/([^/]+))?\.json$/.exec(path);
