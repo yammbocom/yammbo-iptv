@@ -7,5 +7,8 @@
   "scripts": {
     "build:data": "UV_THREADPOOL_SIZE=128 node scripts/build.mjs",
     "dev": "wrangler dev"
+  },
+  "dependencies": {
+    "crypto-js": "^4.2.0"
   }
 }

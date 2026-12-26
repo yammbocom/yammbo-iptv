@@ -1,8 +1,11 @@
 // Stremio addon serving live TV channels listed by iptv-org.
 // Data comes from DATA_URL (built daily by scripts/build.mjs).
 
+import { handleExtras } from './extras/addon.js';
+
 interface Env {
   DATA_URL: string;
+  YT_DATA_URL: string;
 }
 
 interface Stream {
@@ -476,6 +479,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   let path = new URL(request.url).pathname;
+  if (path === '/extras' || path.startsWith('/extras/')) {
+    return handleExtras(request, env, path.slice('/extras'.length) || '/');
+  }
   if (path === '/iptv' || path.startsWith('/iptv/')) path = path.slice('/iptv'.length) || '/';
 
   const notFound = () => json({ error: 'not found' }, 404);

@@ -31,13 +31,16 @@ jobs:
           PREVIOUS_URL: https://raw.githubusercontent.com/${{ github.repository }}/data/channels.json
         run: node scripts/build.mjs
 
+      - name: Build YouTube official data
+        run: node scripts/build-youtube.mjs
+
       - name: Publish dist/ to orphan data branch
         run: |
           cd dist
           git init -b data
           git config user.name "Frank Rivera"
           git config user.email "168697695+yammbocom@users.noreply.github.com"
-          git add channels.json report.json
+          git add channels.json report.json youtube.json
           git commit -m "Update data $(date -u +%Y-%m-%dT%H:%MZ)"
           git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
 

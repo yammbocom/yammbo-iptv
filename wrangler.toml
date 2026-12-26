@@ -10,9 +10,13 @@ routes = [
   { pattern = "tv.yammbo.com/iptv/*", zone_name = "yammbo.com" },
   { pattern = "yammbo.tv/iptv/*", zone_name = "yammbo.tv" },
   { pattern = "www.yammbo.tv/iptv/*", zone_name = "yammbo.tv" },
+  { pattern = "tv.yammbo.com/extras/*", zone_name = "yammbo.com" },
+  { pattern = "yammbo.tv/extras/*", zone_name = "yammbo.tv" },
+  { pattern = "www.yammbo.tv/extras/*", zone_name = "yammbo.tv" },
 ]
 
 tail_consumers = [{ service = "yammbo-tail" }]
 
 [vars]
 DATA_URL = "https://raw.githubusercontent.com/yammbocom/yammbo-iptv/data/channels.json"
+YT_DATA_URL = "https://raw.githubusercontent.com/yammbocom/yammbo-iptv/data/youtube.json"
