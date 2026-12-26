@@ -1,46 +1,86 @@
 # yammbo-iptv
 
-Cloudflare Worker with two Stremio addons for the Yammbo TV web app:
+Cloudflare Worker serving two Stremio addons for Yammbo TV:
 
-- `/iptv/*`: live TV channels listed by [iptv-org](https://github.com/iptv-org/iptv).
-- `/extras/*`: free official sources (curated YouTube official channels,
-  Archive.org public-domain classics and legal free-service links) plus
-  fallback streams for CO-MX ids from Cuevana, PelisPlus, LaMovie and Latanime.
+| Route | Addon |
+| --- | --- |
+| `/iptv/*` | Live TV from the public iptv-org list |
+| `/extras/*` | Official YouTube catalogs, Archive.org classics, legal free-service links and fallback streams for CO-MX ids |
 
-The video goes straight from the source to the viewer. Provider HLS is proxied
-through this Worker only to inject the Referer/Origin the hosters require; no
-video touches the VPS. The service itself only serves small JSON.
+The video plays in the viewer's browser. The Worker serves JSON; only provider
+HLS is proxied (to inject `Referer`/`Origin`). No VPS is involved.
 
-## How the data is generated
+## Live TV data
 
-`scripts/build.mjs` (Node 20, no dependencies) downloads the iptv-org API and
-probes every candidate stream the way a browser would: HTTPS only, playlist,
-first variant and first segment must answer with open CORS
-(`*` or `https://tv.yammbo.com`), and the stream must not need a custom
-User-Agent or Referer. It keeps up to 3 working streams per channel and writes
-`dist/channels.json` and `dist/report.json` (failure counts by reason).
+`scripts/build.mjs` downloads the iptv-org API and probes candidates the way a
+browser would: HTTPS only, playlist + highest HLS variant + first segment,
+open CORS, no required UA/Referer. It records the effective height and emits
+quality/height/`hd`/`full_hd`. Up to 3 working streams per channel, best first.
 
-A daily GitHub Action (`.github/workflows/build-data.yml`) runs it and
-force-pushes `dist/` as a single commit to the orphan branch `data`; the Worker
-reads `channels.json` from there (`DATA_URL` in `wrangler.toml`).
+Catalogs include `iptv-fullhd` (1080p+) and `iptv-hd` (720p+). Featured and
+type catalogs rank higher resolution first.
 
-The same Action runs `scripts/build-youtube.mjs`: curated official channels
-(RSS + oEmbed, duration when available) → `youtube.json` (`YT_DATA_URL`). No
-YouTube API key is used. Only videos that allow embedding are kept.
+## YouTube data
 
-Third-party provider code and licenses are listed in `NOTICE.md`.
+`scripts/build-youtube.mjs` uses only curated official/licensed channels:
+channel RSS, title filter, `oEmbed` embeddability, duration when available.
+It writes `youtube.json`. No API key is used; datacenter runners cannot read
+duration, so videos are accepted when embeddable and the runner lacks duration.
 
-Env vars: `LIMIT=N` probes N random candidates (local tests),
-`PROBE_CONCURRENCY` (default 48).
+## Extras addon
 
-## Local testing
+- `GET /extras/manifest.json`
+- Catalogs: `extra-yt-movies`, `extra-yt-anime`, `extra-yt-series`,
+  `extra-yt-docs`, `extra-archive`, `extra-legal`
+- `GET /extras/meta/(movie|series)/<id>.json`
+- `GET /extras/stream/(movie|series)/<id>.json`
+- `GET /extras/hls?u=<b64url>&r=<b64 referer>&o=<b64 origin>`
+
+ID prefixes: `extras:`, `yt`, `archive`, `legal`, `comx`.
+Provider order for `comx`: PelisPlus, LaMovie, Latanime, Cuevana. They run in
+parallel with a 22 s cap and Range/video validation; up to 24 streams.
+
+HLS proxy rewrites playlists, variants, keys, maps and I-FRAMES, passes Range
+and content headers, and only allows http(s) upstreams. It is not signed yet.
+
+## Data branch / environment
+
+`.github/workflows/build-data.yml` runs both builders twice daily and
+force-pushes `dist/` (channels, report, youtube) to the orphan `data` branch.
+
+Worker vars:
+
+- `DATA_URL` — `.../data/channels.json`
+- `YT_DATA_URL` — `.../data/youtube.json`
+
+Provider code and GPL-3.0 credits: `NOTICE.md`.
+
+## Local test
 
 ```sh
-LIMIT=400 node scripts/build.mjs
-python3 -m http.server 8799 --bind 127.0.0.1 --directory dist &
-npx wrangler dev --port 8798 --var DATA_URL:http://127.0.0.1:8799/channels.json
-curl http://127.0.0.1:8798/iptv/manifest.json
+LIMIT=400 UV_THREADPOOL_SIZE=128 node scripts/build.mjs
+node scripts/build-youtube.mjs
+npx wrangler dev --port 8798
+curl 'http://127.0.0.1:8798/iptv/manifest.json'
+curl 'http://127.0.0.1:8798/extras/manifest.json'
 ```
 
-Routes work with or without the `/iptv` prefix. The route
-`tv.yammbo.com/iptv/*` is not configured yet.
+## Deploy
+
+```sh
+git pull --ff-only
+npm install
+./deploy.sh
+```
+
+`wrangler.toml` routes `/iptv/*` and `/extras/*` on `yammbo.tv`,
+`www.yammbo.tv` and `tv.yammbo.com`.
+
+## Known limits
+
+- Provider quality depends on each source; the main provider has no quality
+  parameter.
+- Cuevana/VOE can return 403 by network; PelisPlus is first.
+- Proxy has no URL signing, host allowlist, segment cache or per-IP limits.
+- YouTube may include clips when duration is unavailable.
+- Archive catalog is often SD (OGV/WebM/MP4).
