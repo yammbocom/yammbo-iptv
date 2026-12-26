@@ -8,6 +8,7 @@ import { extractStreams as pelisplusStreams } from './pelisplus/extractor.js';
 import { extraer as latanimeStreams } from './latanime/extractor.js';
 import { withWorkingStreams } from './shared/validate.js';
 import { CLASSICS, type Classic } from './classics';
+import { TMDB } from './tmdb';
 
 interface Env {
   YT_DATA_URL: string;
@@ -171,15 +172,26 @@ async function ytSeriesByKey(key: string) {
   return s ? seriesFullMeta(s) : null;
 }
 
-// IMDb id -> our own copy, so the app opens it instead of the general title page.
+// General id (`comx:<tmdb>` or IMDb) -> our own copy, so the app can offer it.
+// `fromStart` is false when we only have later seasons: the app won't jump there.
 // The series' id is read from its poster: kept-over entries have no other field.
 async function officialTitles() {
   const titles: Record<string, any> = {};
-  for (const c of CLASSICS) titles[c.tt] = { type: 'movie', id: `${ID_PREFIX}archive:${c.item}` };
+  const add = (tt: string, own: any) => {
+    if (TMDB[tt]) titles[`comx:${TMDB[tt]}`] = own;
+    titles[tt] = own;
+  };
+  for (const c of CLASSICS) add(c.tt, { type: 'movie', id: `${ID_PREFIX}archive:${c.item}` });
   const d = await ytData({ YT_DATA_URL: (globalThis as any).YT_DATA_URL });
   for (const s of d.series || []) {
     const tt = /tt\d+/.exec(s.poster || '')?.[0];
-    if (tt) titles[tt] = { type: 'series', id: `${ID_PREFIX}ytlist:${s.key}`, episodes: s.videos.length };
+    if (!tt) continue;
+    add(tt, {
+      type: 'series',
+      id: `${ID_PREFIX}ytlist:${s.key}`,
+      episodes: s.videos.length,
+      fromStart: s.videos.some((v: any) => v.s === 1 && v.e === 1),
+    });
   }
   return titles;
 }

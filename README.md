@@ -36,7 +36,8 @@ If a run finds too little, the previous file is published again.
 - `GET /extras/manifest.json`
 - Catalogs: `extra-yt-movies`, `extra-yt-anime`, `extra-yt-series`,
   `extra-yt-docs`, `extra-archive` (`src/extras/classics.ts`, picked by hand)
-- `GET /extras/official.json`: IMDb id -> our own series or classic
+- `GET /extras/official.json`: `comx:<tmdb>` or IMDb id -> our own series or
+  classic (`src/extras/tmdb.ts` holds the TMDB ids: add new titles there)
 - `GET /extras/meta/(movie|series)/<id>.json`
 - `GET /extras/stream/(movie|series)/<id>.json`
 - `GET /extras/hls?u=<b64url>&r=<b64 referer>&o=<b64 origin>`
