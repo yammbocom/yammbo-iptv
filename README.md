@@ -25,7 +25,7 @@ type catalogs rank higher resolution first.
 `scripts/build-youtube.mjs` writes `youtube.json` (`version: 2`) without an API
 key. Films and documentaries come from the channels listed in the script; series
 and anime from the playlists in `scripts/youtube-series.mjs`, grouped as one show
-with numbered episodes. Each film (and a sample of every playlist) is checked on
+with numbered episodes. Every film and every episode is checked on
 the embed page as `yammbo.tv`; what YouTube does not let us embed is left out.
 Films use their 16:9 thumbnail, series the poster of their IMDb id.
 

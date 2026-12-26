@@ -169,9 +169,9 @@ export const CLASSICS: Classic[] = [
     item: "TheLostWorld1925FantasyAdventureFullFilmHighQuality", files: [["The Lost World _ 1925, fantasy adventure, full film, high quality.mp4", 480]],
   },
   {
-    tt: "tt0014142", name: "El jorobado de Notre Dame", year: 1923, min: 116, genres: ["Drama", "Cine mudo"],
+    tt: "tt0014142", name: "El jorobado de Notre Dame", year: 1923, min: 100, genres: ["Drama", "Cine mudo"],
     desc: "Quasimodo, el campanero de la catedral, protege a la gitana Esmeralda. Con Lon Chaney.",
-    item: "TheHunchbackOfNotreDame1923_201312", files: [["The-Hunchback-of-Notre-Dame-v2.mp4", 480]],
+    item: "the-hunchback-of-notre-dame-1923", files: [["The Hunchback of Notre Dame (1923).mp4", 256]],
   },
   {
     tt: "tt0052602", name: "El murciélago", year: 1959, min: 80, genres: ["Terror", "Suspense"],

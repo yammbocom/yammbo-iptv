@@ -136,13 +136,12 @@ async function listVideos(url, pages = MAX_PAGES) {
 
 // The embed page answers for a third-party site, which is how the app plays it.
 // The watch page asks datacenters to sign in, so it says nothing useful.
-async function embeddable(id) {
+async function embedStatus(id) {
   const html = await request(`https://www.youtube.com/embed/${id}?hl=es`, {
     headers: { Referer: 'https://yammbo.tv/' },
   });
-  if (!html) return false;
-  const status = /\\?"previewPlayabilityStatus\\?":\{\\?"status\\?":\\?"([A-Z_]+)/.exec(html);
-  return status?.[1] === 'OK';
+  const status = /\\?"previewPlayabilityStatus\\?":\{\\?"status\\?":\\?"([A-Z_]+)/.exec(html || '');
+  return status?.[1] || '';
 }
 
 // 16:9 frames only: hqdefault.jpg is 4:3 with black bars.
@@ -183,7 +182,7 @@ async function channelItems(ch) {
     .map((v) => ({ ...v, name: cleanTitle(v.title, ch.category) }))
     .filter((v) => v.name)
     .slice(0, Math.round(ch.max * 1.6));
-  const ok = await pool(videos, (v) => embeddable(v.id));
+  const ok = await pool(videos, async (v) => (await embedStatus(v.id)) === 'OK');
   const picked = videos.filter((_, i) => ok[i]).slice(0, ch.max);
   const thumbs = await pool(picked, (v) => thumbnail(v.id));
   console.log(`${ch.category} ${ch.id}: ${picked.length} de ${videos.length}`);
@@ -240,7 +239,8 @@ function numberEpisodes(eps) {
 
 async function seriesItem(s) {
   const videos = [];
-  let checked = 0;
+  let blocked = 0;
+  let unanswered = 0;
   for (const list of s.lists) {
     let eps = (await listVideos(`https://www.youtube.com/playlist?list=${list.pl}`)).filter(
       (v) =>
@@ -250,15 +250,12 @@ async function seriesItem(s) {
         (episodeNumber(v.title) || !EXTRA_TITLE.test(v.title)),
     );
     if (!eps.length) continue;
-    // Whole lists share the same rights: a clean sample clears the list.
-    const step = Math.max(1, Math.floor(eps.length / 8));
-    const sample = eps.filter((_, i) => i % step === 0);
-    const ok = await pool(sample, (v) => embeddable(v.id));
-    checked += sample.length;
-    if (ok.includes(false)) {
-      const all = await pool(eps, (v) => embeddable(v.id));
-      eps = eps.filter((_, i) => all[i]);
-    }
+    // Single episodes get blocked inside a clean list, so each one is asked.
+    // No answer keeps the episode: a network blip must not punch holes.
+    const status = await pool(eps, (v) => embedStatus(v.id));
+    blocked += status.filter((x) => x && x !== 'OK').length;
+    unanswered += status.filter((x) => !x).length;
+    eps = eps.filter((_, i) => !status[i] || status[i] === 'OK');
     // One list can hold several seasons, told apart by the video title.
     const seasons = new Map();
     for (const v of eps) {
@@ -269,7 +266,7 @@ async function seriesItem(s) {
       for (const v of numberEpisodes(group)) videos.push({ id: v.id, s: season, e: v.n, d: v.duration });
     }
   }
-  console.log(`${s.category} ${s.name}: ${videos.length} capitulos (${checked} comprobados)`);
+  console.log(`${s.category} ${s.name}: ${videos.length} capitulos (${blocked} bloqueados, ${unanswered} sin respuesta)`);
   if (videos.length < 4) return null;
   return {
     key: s.key,
