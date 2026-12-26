@@ -1,176 +1,352 @@
-// Builds dist/youtube.json: curated official YouTube channels only.
-// No API key: channel RSS feeds + watch-page duration + oEmbed embed check.
+// Builds dist/youtube.json: full films, documentaries and complete series that
+// their distributors publish on their own YouTube channels.
+// Reads public pages: channel/playlist pages + embed page as the playability check.
 import { mkdir, writeFile } from 'node:fs/promises';
+import { SERIES } from './youtube-series.mjs';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const TIMEOUT_MS = 15000;
-const MAX_PER_CHANNEL = 8;
-const MIN_ITEMS = 40;
+const TIMEOUT_MS = 20000;
+const CONCURRENCY = 6;
+const MIN_MOVIES = 30;
+const MIN_DOCS = 15;
+const MIN_SERIES = 15;
+const MAX_PAGES = 8;
+// A failed run republishes the last file, so it never holds back channels.json.
+const PREVIOUS_URL =
+  process.env.PREVIOUS_YOUTUBE_URL ||
+  `https://raw.githubusercontent.com/${process.env.GITHUB_REPOSITORY || 'yammbocom/yammbo-iptv'}/data/youtube.json`;
 
-// Official/licensed channels. Keep only channels that post full content here;
-// add a category only after checking a few of its videos play embedded.
 const CHANNELS = [
-  { id: 'UCU4BHh9Dwfd7-I_xTZ5037Q', category: 'movies', min: 1200 }, // FilmRise Movies
-  { id: 'UCSUMyPPmunaDKk0YHxCK-cw', category: 'movies', min: 1200 }, // Free Movies by Cineverse
-  { id: 'UC2u3R3pjOiPZu4LtTlKkxdw', category: 'movies', min: 1200 }, // Maverick Movies
-  { id: 'UCX1nchEcBshItKBeJvH-YMw', category: 'movies', min: 1200 }, // FREE MOVIES
-  { id: 'UCpHaAKu74UHvcYCi2g_PvBQ', category: 'movies', min: 1200 }, // Shout! Studios
-  { id: 'UCJ4_4IS-Xs-vFGTEY1rcY7Q', category: 'movies', min: 1200 }, // Gravitas free movies
-  { id: 'UCzGf0DdUJVrsbcWL3e_tK1Q', category: 'anime', min: 600 }, // TMS Anime Latino
-  { id: 'UCGbshtvS9t-8CW11W7TooQg', category: 'anime', min: 600 }, // Muse Asia
-  { id: 'UC45ONEZZfMDZCnEhgYmVu-A', category: 'anime', min: 600 }, // Ani-One Asia
-  { id: 'UCsDG_lFhRcvC14XRYVLeIfA', category: 'series', min: 900 }, // Telemundo Series
-  { id: 'UChWnoLaxm7JDzbCTm7aidbw', category: 'series', min: 900 }, // Tlnovelas
-  { id: 'UCjm3nNauNoMFxEoIJxRxbmg', category: 'docs', min: 1200 }, // Free Documentary
-  { id: 'UCQ1GpKa15ulyoQuxz7H4rng', category: 'docs', min: 1200 }, // DW Documentary
+  { id: 'UCLIPxE1nQC-mv3Mx3HusUoA', category: 'movies', min: 3600, max: 45 }, // NetMovies
+  { id: 'UCLRuGl3bcIjOW7c-XswPBwQ', category: 'movies', min: 3600, max: 45 }, // Film Plus Español
+  { id: 'UCcLzwVXQXSFlWYzhnYTaWqw', category: 'movies', min: 3600, max: 35 }, // Romance Channel
+  { id: 'UCQ1GpKa15ulyoQuxz7H4rng', category: 'docs', min: 1200, max: 40 }, // DW Documental
+  { id: 'UC1zLDoKL-eKmd_K7qkUZ-ow', category: 'docs', min: 1200, max: 25 }, // Canal Encuentro
 ];
 
 const CATEGORY_NAMES = {
-  movies: 'Películas gratis (YouTube)',
-  anime: 'Anime oficial',
+  movies: 'Películas gratis en español',
+  anime: 'Anime',
   series: 'Series y telenovelas',
   docs: 'Documentales',
 };
 
-async function get(url, asJson = false) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      signal: ctl.signal,
-      redirect: 'follow',
-      headers: {
-        'User-Agent': UA,
-        'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
-        // Skipping YouTube's EU consent page from datacenter runners.
-        Cookie: 'SOCS=CAI',
-      },
-    });
-    if (!res.ok) return null;
-    return asJson ? res.json() : res.text();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+const EXTRA_TITLE =
+  /\b(tr[aá]iler|teaser|avance|promo|clip|short|resumen|entrevista|detr[aá]s de c[aá]maras|preview|en vivo|marat[oó]n|recopilaci[oó]n|mejores momentos)\b/i;
+const EPISODE_TITLE = /\bT\d+\s*[:x-]?\s*E\d+\b|\b\d+x\d+\b|cap[ií]tulo\s*\d+|episodio\s*\d+/i;
+
+async function request(url, init = {}) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          'User-Agent': UA,
+          'Accept-Language': 'es-MX,es;q=0.9,en;q=0.5',
+          // Skips YouTube's EU consent page from datacenter runners.
+          Cookie: 'SOCS=CAI',
+          ...init.headers,
+        },
+      });
+      if (res.ok) return await res.text();
+      if (res.status === 404) return null;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
   }
+  return null;
 }
 
-function xmlValue(xml, tag) {
-  const m = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`).exec(xml);
-  if (!m) return '';
-  return m[1]
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-}
-
-function entries(xml) {
-  const out = [];
-  const re = /<entry>([\s\S]*?)<\/entry>/g;
-  let m;
-  while ((m = re.exec(xml)) !== null) {
-    const block = m[1];
-    const videoId = xmlValue(block, 'yt:videoId');
-    const title = xmlValue(block, 'title').replace(/\s+/g, ' ').trim();
-    const published = xmlValue(block, 'published');
-    if (!videoId || !title) continue;
-    out.push({ videoId, title, published });
-  }
+async function pool(list, fn) {
+  const queue = list.map((x, i) => [x, i]);
+  const out = new Array(list.length);
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      for (let job; (job = queue.shift()); ) out[job[1]] = await fn(job[0]);
+    }),
+  );
   return out;
 }
 
-async function duration(videoId) {
-  if (process.env.SKIP_DURATION) return 0;
-  const html = await get(`https://www.youtube.com/watch?v=${videoId}`);
-  if (html) {
-    const m = /"lengthSeconds":"(\d+)"/.exec(html);
-    if (m) return parseInt(m[1], 10);
+function* walk(node, key) {
+  if (!node || typeof node !== 'object') return;
+  if (!Array.isArray(node) && key in node) yield node[key];
+  for (const v of Object.values(node)) yield* walk(v, key);
+}
+
+function seconds(label) {
+  return /^\d+(:\d\d){1,2}$/.test(label) ? label.split(':').reduce((a, b) => a * 60 + Number(b), 0) : 0;
+}
+
+function videosIn(data) {
+  const out = [];
+  for (const v of walk(data, 'lockupViewModel')) {
+    if (!/^[\w-]{11}$/.test(v.contentId || '')) continue;
+    let duration = 0;
+    for (const b of walk(v.contentImage, 'text')) duration = duration || seconds(String(b));
+    out.push({ id: v.contentId, title: v.metadata?.lockupMetadataViewModel?.title?.content || '', duration });
   }
-  // Datacenter runners get a consent/limited watch page without lengthSeconds.
-  // The player endpoint still returns videoDetails even when playability is
-  // limited, so it is used only for the duration.
-  try {
-    const res = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', {
+  for (const v of walk(data, 'playlistVideoRenderer')) {
+    if (v.isPlayable === false) continue;
+    out.push({ id: v.videoId, title: v.title?.runs?.[0]?.text || '', duration: Number(v.lengthSeconds) || 0 });
+  }
+  return out.filter((v) => v.title && v.duration);
+}
+
+function nextToken(data) {
+  for (const key of ['continuationItemRenderer', 'continuationItemViewModel']) {
+    for (const item of walk(data, key)) {
+      for (const c of walk(item, 'continuationCommand')) if (c.token) return c.token;
+    }
+  }
+  return null;
+}
+
+async function listVideos(url, pages = MAX_PAGES) {
+  let html, data;
+  // YouTube sometimes answers 200 with an empty shell: ask again.
+  for (let i = 0; i < 4 && !(data && videosIn(data).length); i++) {
+    if (i) await new Promise((r) => setTimeout(r, 3000 * i));
+    html = await request(`${url}${url.includes('?') ? '&' : '?'}hl=es&gl=MX`);
+    const raw = html && /var ytInitialData = (\{.*?\});<\/script>/s.exec(html);
+    if (raw) data = JSON.parse(raw[1]);
+  }
+  if (!data) return [];
+  const version = /"INNERTUBE_CLIENT_VERSION":"([^"]+)"/.exec(html)?.[1] || '2.20261201.00.00';
+  const out = videosIn(data);
+  for (let i = 1; i < pages; i++) {
+    const continuation = nextToken(data);
+    if (!continuation) break;
+    const body = await request('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': UA, Cookie: 'SOCS=CAI' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        context: { client: { clientName: 'WEB', clientVersion: '2.20240101.00.00', hl: 'es', gl: 'US' } },
-        videoId,
+        context: { client: { clientName: 'WEB', clientVersion: version, hl: 'es', gl: 'MX' } },
+        continuation,
       }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) return 0;
-    const d = await res.json();
-    return parseInt(d?.videoDetails?.lengthSeconds || '0', 10) || 0;
-  } catch {
-    return 0;
+    if (!body) throw new Error(`lista cortada en la página ${i + 1}: ${url}`);
+    data = JSON.parse(body);
+    out.push(...videosIn(data));
   }
-}
-
-const EXTRA_TITLE = /\b(trailer|teaser|featurette|behind the scenes|interview|first look|clip|short|promo|preview)\b/i;
-
-async function embeddable(videoId) {
-  const url =
-    'https://www.youtube.com/oembed?format=json&url=' +
-    encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`);
-  const json = await get(url, true);
-  return !!(json && json.title);
-}
-
-async function main() {
-  const all = [];
-  for (const ch of CHANNELS) {
-    const xml = await get(`https://www.youtube.com/feeds/videos.xml?channel_id=${ch.id}`);
-    if (!xml) {
-      console.warn(`feed vacio: ${ch.id}`);
-      continue;
-    }
-    let kept = 0;
-    for (const entry of entries(xml)) {
-      if (kept >= MAX_PER_CHANNEL) break;
-      if (EXTRA_TITLE.test(entry.title)) continue;
-      const secs = await duration(entry.videoId);
-      // Datacenter runners usually cannot read duration; only reject a short
-      // video when the duration was actually known.
-      if (secs && secs < ch.min) continue;
-      if (!(await embeddable(entry.videoId))) continue;
-      const thumb = `https://i.ytimg.com/vi/${entry.videoId}/hqdefault.jpg`;
-      all.push({
-        id: entry.videoId,
-        category: ch.category,
-        title: entry.title,
-        channel: ch.id,
-        duration: secs,
-        published: entry.published,
-        thumb,
-      });
-      kept++;
-    }
-    console.log(`${ch.category} ${ch.id}: ${kept}`);
-  }
-
-  // Deduplicate (some channels re-post the same video).
   const seen = new Set();
-  const items = all.filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true)));
-  if (items.length < MIN_ITEMS) {
-    throw new Error(`solo ${items.length} videos (< ${MIN_ITEMS}); no se publica`);
+  return out.filter((v) => !seen.has(v.id) && seen.add(v.id));
+}
+
+// The embed page answers for a third-party site, which is how the app plays it.
+// The watch page asks datacenters to sign in, so it says nothing useful.
+async function embeddable(id) {
+  const html = await request(`https://www.youtube.com/embed/${id}?hl=es`, {
+    headers: { Referer: 'https://yammbo.tv/' },
+  });
+  if (!html) return false;
+  const status = /\\?"previewPlayabilityStatus\\?":\{\\?"status\\?":\\?"([A-Z_]+)/.exec(html);
+  return status?.[1] === 'OK';
+}
+
+// 16:9 frames only: hqdefault.jpg is 4:3 with black bars.
+async function thumbnail(id) {
+  for (const name of ['maxresdefault', 'hq720']) {
+    const url = `https://i.ytimg.com/vi/${id}/${name}.jpg`;
+    try {
+      const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (res.ok) return url;
+    } catch {}
   }
-  const counts = {};
+  return `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+}
+
+const NOISE =
+  /pel[ií]culas? (completas?|basada|dobladas?|de|del|en)\b|pelis? completas?|\bespa[ñn]ol\b|\blatino\b|\bgratis\b|\bfull movie\b|\b4K\b|\bestreno\b|netmovies|film ?plus|romance channel|^documental|^canal|^encuentro$|^co[mn]\s|basad[ao] en|historia real|subt[ií]tul/i;
+const GENRE =
+  /^(acci[oó]n|aventuras?|animaci[oó]n|ciencia ficci[oó]n|comedia|crimen|drama|familiar|fantas[ií]a|guerra|misterio|oeste|romance|suspens[eo]|terror|western)([\s,/y]+(acci[oó]n|aventuras?|animaci[oó]n|ciencia ficci[oó]n|comedia|crimen|drama|familiar|fantas[ií]a|guerra|misterio|oeste|romance|suspens[eo]|terror|western))*$/i;
+// Longer than this is a clickbait sentence, not a film title.
+const MAX_MOVIE_TITLE = 48;
+
+function cleanTitle(title, category) {
+  const parts = title
+    .replace(/#\S+/g, ' ')
+    .split(/\s*(?:\||\/\/|\p{Extended_Pictographic}\uFE0F?)\s*/u)
+    .map((p) => p.replace(/\s[-–—]\s*con\s.*$/i, '').replace(/\s+CON\s+[A-ZÁÉÍÓÚÑ ]+$/, '').replace(/\s[-–—]\s/g, ': ').trim())
+    .filter((p) => /\p{L}{2}|^\d+$/u.test(p) && !NOISE.test(p) && !GENRE.test(p));
+  // Channels wrap the film title with a hook line; the title is the short one.
+  if (category === 'movies') parts.sort((a, b) => a.length - b.length);
+  const name = (parts[0] || '').replace(/\bTolerância\b/, 'Tolerancia').replace(/^["«“'\s]+|["»”'\s.:]+$/g, '').replace(/\s+/g, ' ');
+  if (category === 'movies' && name.length > MAX_MOVIE_TITLE) return '';
+  return name === name.toUpperCase() ? name.charAt(0) + name.slice(1).toLowerCase() : name;
+}
+
+async function channelItems(ch) {
+  const videos = (await listVideos(`https://www.youtube.com/channel/${ch.id}/videos`, 6))
+    .filter((v) => v.duration >= ch.min && !EXTRA_TITLE.test(v.title) && !EPISODE_TITLE.test(v.title))
+    .map((v) => ({ ...v, name: cleanTitle(v.title, ch.category) }))
+    .filter((v) => v.name)
+    .slice(0, Math.round(ch.max * 1.6));
+  const ok = await pool(videos, (v) => embeddable(v.id));
+  const picked = videos.filter((_, i) => ok[i]).slice(0, ch.max);
+  const thumbs = await pool(picked, (v) => thumbnail(v.id));
+  console.log(`${ch.category} ${ch.id}: ${picked.length} de ${videos.length}`);
+  return picked.map((v, i) => ({
+    id: v.id,
+    category: ch.category,
+    title: v.name,
+    channel: ch.id,
+    duration: v.duration,
+    published: '',
+    thumb: thumbs[i],
+  }));
+}
+
+function episodeNumber(title) {
+  const m =
+    /(?:cap[iíì]tulos?|epis[oó]dios?)\s*(?:completo\s*)?(?:de\s+)?(?:pok[eé]mon\s*)?#?\s*(\d+)/i.exec(title) ||
+    /\b\d+x(\d+)\b/i.exec(title) ||
+    /\b(?:cap|EP)\.?\s*(\d+)/i.exec(title) ||
+    /pok[eé]mon\s+(\d+)\b/i.exec(title) ||
+    /#(\d+)\b/.exec(title);
+  return m ? Number(m[1]) : 0;
+}
+
+// Channels skip or repeat a number now and then. A different video that
+// carries a taken number gets the free one next to its neighbours in the list.
+function numberEpisodes(eps) {
+  const all = eps.map((v) => ({ ...v, n: episodeNumber(v.title) }));
+  const known = all.filter((v) => v.n);
+  if (known.length < all.length / 2) return all.map((v, i) => ({ ...v, n: i + 1 }));
+  const count = new Map();
+  for (const v of known) count.set(v.n, (count.get(v.n) || 0) + 1);
+  const taken = new Set(count.keys());
+  const placed = new Set();
+  const out = [];
+  known.forEach((v, i) => {
+    const around = [known[i - 1], known[i + 1]].filter(Boolean).map((x) => x.n);
+    const fits = (n) => around.some((x) => Math.abs(x - n) === 1);
+    if (count.get(v.n) > 1 && (placed.has(v.n) || !fits(v.n))) {
+      const step = Math.sign((known[i + 1]?.n ?? v.n) - (known[i - 1]?.n ?? v.n)) || 1;
+      const free = [known[i - 1]?.n + step, known[i + 1]?.n - step].find((n) => n > 0 && !taken.has(n));
+      if (free) {
+        taken.add(free);
+        out.push({ ...v, n: free });
+        return;
+      }
+    }
+    if (placed.has(v.n)) return;
+    placed.add(v.n);
+    out.push(v);
+  });
+  return out.sort((a, b) => a.n - b.n);
+}
+
+async function seriesItem(s) {
+  const videos = [];
+  let checked = 0;
+  for (const list of s.lists) {
+    let eps = (await listVideos(`https://www.youtube.com/playlist?list=${list.pl}`)).filter(
+      (v) =>
+        v.duration >= s.min &&
+        v.duration <= (s.max || 5400) &&
+        !/marat[oó]n/i.test(v.title) &&
+        (episodeNumber(v.title) || !EXTRA_TITLE.test(v.title)),
+    );
+    if (!eps.length) continue;
+    // Whole lists share the same rights: a clean sample clears the list.
+    const step = Math.max(1, Math.floor(eps.length / 8));
+    const sample = eps.filter((_, i) => i % step === 0);
+    const ok = await pool(sample, (v) => embeddable(v.id));
+    checked += sample.length;
+    if (ok.includes(false)) {
+      const all = await pool(eps, (v) => embeddable(v.id));
+      eps = eps.filter((_, i) => all[i]);
+    }
+    // One list can hold several seasons, told apart by the video title.
+    const seasons = new Map();
+    for (const v of eps) {
+      const season = list.split ? Number(/temporada\s*(\d+)/i.exec(v.title)?.[1]) || list.season : list.season;
+      seasons.set(season, [...(seasons.get(season) || []), v]);
+    }
+    for (const [season, group] of seasons) {
+      for (const v of numberEpisodes(group)) videos.push({ id: v.id, s: season, e: v.n, d: v.duration });
+    }
+  }
+  console.log(`${s.category} ${s.name}: ${videos.length} capitulos (${checked} comprobados)`);
+  if (videos.length < 4) return null;
+  return {
+    key: s.key,
+    category: s.category,
+    name: s.name,
+    description: s.desc,
+    genres: s.genres,
+    year: s.year,
+    poster: `https://images.metahub.space/poster/medium/${s.imdb}/img`,
+    background: `https://images.metahub.space/background/medium/${s.imdb}/img`,
+    videos,
+  };
+}
+
+async function build(before) {
+  const items = [];
+  const seen = new Set();
+  for (const ch of CHANNELS) {
+    for (const item of await channelItems(ch)) {
+      const name = `${item.category}:${item.title.toLowerCase()}`;
+      if (seen.has(item.id) || seen.has(name)) continue;
+      seen.add(item.id).add(name);
+      items.push(item);
+    }
+  }
+  const series = [];
+  for (const s of SERIES) {
+    const old = before?.series.find((x) => x.key === s.key);
+    let item = null;
+    try {
+      item = await seriesItem(s);
+    } catch (e) {
+      console.log(`::warning::${s.name}: ${e.message}`);
+    }
+    // A half-read list must not shrink a show that was complete last time.
+    if (old && (item?.videos.length || 0) < old.videos.length * 0.8) {
+      console.log(`::warning::${s.name}: ${item?.videos.length || 0} de ${old.videos.length}; se conserva la anterior`);
+      item = old;
+    }
+    if (item) series.push(item);
+  }
+  const counts = { series: 0, anime: 0 };
   for (const x of items) counts[x.category] = (counts[x.category] || 0) + 1;
-  const data = {
+  for (const x of series) counts[x.category]++;
+  if (!(counts.movies >= MIN_MOVIES && counts.docs >= MIN_DOCS && series.length >= MIN_SERIES)) {
+    throw new Error(`datos insuficientes ${JSON.stringify(counts)}`);
+  }
+  return {
+    version: 2,
     generated_at: new Date().toISOString(),
-    source: 'youtube-official-curated',
+    source: 'youtube',
     categories: CATEGORY_NAMES,
     counts,
     items,
+    series,
   };
+}
+
+async function previous() {
+  const text = await request(PREVIOUS_URL);
+  const data = text ? JSON.parse(text) : null;
+  return data?.version === 2 ? data : null;
+}
+
+async function main() {
+  const before = await previous();
+  let data;
+  try {
+    data = await build(before);
+  } catch (e) {
+    data = before;
+    if (!data) throw e;
+    console.log(`::warning::YouTube: ${e.message}; se publica el fichero del ${data.generated_at}`);
+  }
   await mkdir('dist', { recursive: true });
   await writeFile('dist/youtube.json', JSON.stringify(data));
-  console.log(`OK: ${items.length} videos`, JSON.stringify(counts));
+  console.log(`OK: ${data.items.length} videos, ${data.series.length} series`, JSON.stringify(data.counts));
 }
 
 main().catch((e) => {

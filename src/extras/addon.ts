@@ -1,12 +1,13 @@
 // @ts-nocheck
-// Extra sources addon: YouTube official catalogs, Archive.org classics, legal
-// free-service links and fallback streams for CO-MX ids from Spanish providers.
+// Extra sources addon: YouTube films, documentaries and complete series, classic
+// films and fallback streams for CO-MX ids from Spanish providers.
 // Video always goes straight to the client; this Worker serves tiny JSON.
 import { extractStreams as cuevanaStreams } from './cuevana/extractor.js';
 import { extraer as lamovieStreams } from './lamovie/extractor.js';
 import { extractStreams as pelisplusStreams } from './pelisplus/extractor.js';
 import { extraer as latanimeStreams } from './latanime/extractor.js';
 import { withWorkingStreams } from './shared/validate.js';
+import { CLASSICS, type Classic } from './classics';
 
 interface Env {
   YT_DATA_URL: string;
@@ -24,24 +25,11 @@ const CORS = {
 };
 
 const CATALOGS = [
-  { id: 'extra-yt-movies', name: 'Películas gratis (YouTube)', type: 'movie', yt: 'movies' },
-  { id: 'extra-yt-anime', name: 'Anime oficial', type: 'series', yt: 'anime' },
+  { id: 'extra-yt-movies', name: 'Películas gratis en español', type: 'movie', yt: 'movies' },
+  { id: 'extra-yt-anime', name: 'Anime', type: 'series', yt: 'anime' },
   { id: 'extra-yt-series', name: 'Series y telenovelas', type: 'series', yt: 'series' },
   { id: 'extra-yt-docs', name: 'Documentales', type: 'movie', yt: 'docs' },
-  { id: 'extra-archive', name: 'Cine clásico de dominio público', type: 'movie', archive: true },
-  { id: 'extra-legal', name: 'Servicios gratis legales', type: 'movie', legal: true },
-];
-
-const favicon = (domain) => `https://www.google.com/s2/favicons?domain=${domain}&sz=256`;
-
-const LEGAL = [
-  { id: 'legal-pluto', name: 'Pluto TV', url: 'https://pluto.tv/latam/movies/', desc: 'Películas y series gratis con anuncios (Latinoamérica).', poster: favicon('pluto.tv') },
-  { id: 'legal-tubi', name: 'Tubi', url: 'https://www.tubi.tv', desc: 'Películas y series gratis con anuncios (México y otros países).', poster: favicon('tubi.tv') },
-  { id: 'legal-vix', name: 'ViX', url: 'https://vix.com', desc: 'Películas, series y TV gratis con anuncios en español.', poster: favicon('vix.com') },
-  { id: 'legal-plex', name: 'Plex gratis', url: 'https://www.plex.tv/watch-free/', desc: 'Películas y canales gratis con anuncios.', poster: favicon('plex.tv') },
-  { id: 'legal-rtve', name: 'RTVE Play', url: 'https://www.rtve.es/play/', desc: 'Catálogo público gratis de RTVE (España).', poster: favicon('rtve.es') },
-  { id: 'legal-retina', name: 'Retina Latina', url: 'https://retinalatina.org', desc: 'Cine latinoamericano público y gratuito.', poster: favicon('retinalatina.org') },
-  { id: 'legal-rakuten', name: 'Rakuten TV (gratis)', url: 'https://www.rakuten.tv', desc: 'Sección gratuita con anuncios.', poster: favicon('rakuten.tv') },
+  { id: 'extra-archive', name: 'Cine clásico', type: 'movie' },
 ];
 
 const EXTRACTORS = [
@@ -93,6 +81,21 @@ function durationLabel(secs: number): string {
   return h > 0 ? `${h} h ${m} min` : `${m} min`;
 }
 
+// Accents and case never decide a search: "pequena" finds "La pequeña tienda".
+function fold(text: string): string {
+  return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+function pageOf(list: any[], extra: URLSearchParams): any[] {
+  const words = fold(extra.get('search') || '').split(/\s+/).filter(Boolean);
+  const found = list.filter((x) => {
+    const name = fold(x.title || x.name);
+    return words.every((w) => name.includes(w));
+  });
+  const skip = Math.max(0, parseInt(extra.get('skip') || '0', 10) || 0);
+  return found.slice(skip, skip + PAGE_SIZE);
+}
+
 function ytMeta(item: any, type: string) {
   return {
     id: pump(item.id),
@@ -101,9 +104,35 @@ function ytMeta(item: any, type: string) {
     poster: item.thumb,
     posterShape: 'landscape',
     background: item.thumb,
-    description: ['YouTube · oficial', durationLabel(item.duration), 'Gratis con anuncios'].filter(Boolean).join(' · '),
-    releaseInfo: item.published ? String(item.published).slice(0, 10) : 'YouTube',
-    genres: ['YouTube'],
+    description: item.category === 'docs' ? 'Documental completo en español.' : 'Película completa en español.',
+    runtime: durationLabel(item.duration) || undefined,
+  };
+}
+
+function seriesMeta(s: any) {
+  return {
+    id: `${ID_PREFIX}ytlist:${s.key}`,
+    type: 'series',
+    name: s.name,
+    poster: s.poster,
+    posterShape: 'poster',
+    background: s.background,
+    description: s.description,
+    releaseInfo: String(s.year),
+    genres: s.genres,
+  };
+}
+
+function seriesFullMeta(s: any) {
+  return {
+    ...seriesMeta(s),
+    videos: s.videos.map((v: any) => ({
+      id: pump(v.id),
+      title: `Capítulo ${v.e}`,
+      season: v.s,
+      episode: v.e,
+      thumbnail: `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
+    })),
   };
 }
 
@@ -128,127 +157,51 @@ async function ytMetaById(videoId: string, type: string) {
     const o = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + videoId)}`);
     if (o.ok) {
       const m = await o.json();
-      return {
-        id: pump(videoId), type, name: m.title || 'YouTube', poster: m.thumbnail_url,
-        posterShape: 'landscape', background: m.thumbnail_url, description: 'YouTube · oficial · Gratis con anuncios',
-        releaseInfo: 'YouTube', genres: ['YouTube'],
-      };
+      const thumb = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+      return { id: pump(videoId), type, name: m.title || 'YouTube', poster: thumb, posterShape: 'landscape', background: thumb };
     }
   } catch {}
   return null;
 }
 
+async function ytSeriesByKey(key: string) {
+  const d = await ytData({ YT_DATA_URL: (globalThis as any).YT_DATA_URL });
+  const s = (d.series || []).find((x: any) => x.key === key);
+  return s ? seriesFullMeta(s) : null;
+}
+
 async function ytCatalog(cat: string, extra: URLSearchParams) {
   const d = await ytData({ YT_DATA_URL: (globalThis as any).YT_DATA_URL });
-  let items = d.items.filter((x: any) => x.category === cat);
-  const search = (extra.get('search') || '').toLowerCase().trim();
-  if (search) items = items.filter((x: any) => x.title.toLowerCase().includes(search));
-  const skip = Math.max(0, parseInt(extra.get('skip') || '0', 10) || 0);
-  return items.slice(skip, skip + PAGE_SIZE).map((x: any) => ytMeta(x, cat === 'movies' || cat === 'docs' ? 'movie' : 'series'));
+  const inCat = (x: any) => x.category === cat;
+  if (cat === 'series' || cat === 'anime') return pageOf((d.series || []).filter(inCat), extra).map(seriesMeta);
+  return pageOf(d.items.filter(inCat), extra).map((x: any) => ytMeta(x, 'movie'));
 }
 
-async function archiveCatalog(extra: URLSearchParams) {
-  const skip = Math.max(0, parseInt(extra.get('skip') || '0', 10) || 0);
-  const page = Math.floor(skip / 100) + 1;
-  const search = (extra.get('search') || '').trim();
-  const playable = 'AND (format:"MPEG4" OR format:"h.264" OR format:"WebM")';
-  const q = search
-    ? `mediatype:movies AND licenseurl:* ${playable} AND (title:(${search}) OR description:(${search}))`
-    : `mediatype:movies AND licenseurl:* AND collection:feature_films ${playable}`;
-  const params = new URLSearchParams({
-    q,
-    rows: '100',
-    page: String(page),
-    output: 'json',
-    'sort[]': 'downloads desc',
-  });
-  for (const f of ['identifier', 'title', 'year', 'description', 'licenseurl']) params.append('fl[]', f);
-  const res = await fetch('https://archive.org/advancedsearch.php?' + params.toString(), {
-    headers: { 'User-Agent': 'yammbo-extras' },
-  });
-  if (!res.ok) throw new Error(`archive: ${res.status}`);
-  const body = await res.json();
-  const docs = body?.response?.docs || [];
-  const localSkip = skip % 100;
-  return docs.slice(localSkip, localSkip + PAGE_SIZE).filter((x: any) => x.identifier).map((x: any) => ({
-    id: ID_PREFIX + 'archive:' + x.identifier,
-    type: 'movie',
-    name: x.title || x.identifier,
-    poster: `https://archive.org/services/img/${encodeURIComponent(x.identifier)}`,
-    posterShape: 'regular',
-    description: [x.year, 'Dominio público / libre', 'Archive.org'].filter(Boolean).join(' · '),
-    releaseInfo: x.year ? String(x.year) : 'Archivo',
-    genres: ['Clásicos'],
-  }));
-}
-
-function legalCatalog() {
-  return LEGAL.map((x) => ({
-    id: ID_PREFIX + x.id,
-    type: 'movie',
-    name: x.name,
-    poster: x.poster || undefined,
-    posterShape: 'regular',
-    description: x.desc,
-    releaseInfo: 'Gratis · web oficial',
-    genres: ['Gratis'],
-  }));
-}
-
-async function archiveMeta(identifier: string) {
-  const res = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
-    headers: { 'User-Agent': 'yammbo-extras' },
-  });
-  if (!res.ok) return null;
-  const m = await res.json();
-  const md = m.metadata || {};
+function classicMeta(c: Classic) {
   return {
-    id: ID_PREFIX + 'archive:' + identifier,
+    id: `${ID_PREFIX}archive:${c.item}`,
     type: 'movie',
-    name: md.title || identifier,
-    poster: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
-    posterShape: 'regular',
-    background: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
-    description: [md.description, md.year, 'Dominio público / libre · Archive.org'].filter(Boolean).join(' · ').slice(0, 1200),
-    releaseInfo: md.year ? String(md.year) : 'Archivo',
-    genres: ['Clásicos'],
+    name: c.name,
+    poster: `https://images.metahub.space/poster/medium/${c.tt}/img`,
+    posterShape: 'poster',
+    background: `https://images.metahub.space/background/medium/${c.tt}/img`,
+    description: `${c.desc} ${c.genres.includes('Cine mudo') ? 'Película muda.' : 'Versión original en inglés.'}`,
+    releaseInfo: String(c.year),
+    runtime: durationLabel(c.min * 60),
+    genres: c.genres,
   };
 }
 
-async function archiveStreams(identifier: string) {
-  const res = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
-    headers: { 'User-Agent': 'yammbo-extras' },
-  });
-  if (!res.ok) return [];
-  const m = await res.json();
-  const files = (m.files || [])
-    .filter((f: any) => f.name && /^(h\.264|mpeg4|webm|matroska|ogg video)$/i.test(String(f.format || '')))
-    .map((f: any) => ({
-      name: f.name,
-      format: String(f.format || '').toLowerCase(),
-      height: parseInt(f.height || '0', 10) || 0,
-      size: parseInt(f.size || '0', 10) || 0,
-    }))
-    .filter((f: any) => f.size > 20 * 1024 * 1024)
-    .sort((a: any, b: any) => b.height - a.height || (a.format === 'mpeg4' ? -1 : 1));
-  const out: any[] = [];
-  for (const f of files.slice(0, 4)) {
-    const url = `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeURIComponent(f.name)}`;
-    try {
-      const r = await fetch(url, { headers: { Range: 'bytes=0-2047', 'User-Agent': 'yammbo-extras' }, redirect: 'follow' });
-      const ct = String(r.headers.get('content-type') || '');
-      if (!r.ok && r.status !== 206 && r.status !== 416) continue;
-      if (!ct.startsWith('video/') && !/\.(mp4|webm|mkv|ogv)(\?|$)/i.test(f.name)) continue;
-      out.push({
-        name: 'Archive.org',
-        title: `${f.height ? f.height + 'p' : 'SD'} · Dominio público`,
-        url,
-        behaviorHints: { yammboFree: true, yammboQuality: f.height ? `${f.height}p` : 'SD' },
-      });
-    } catch {}
-  }
-  return out;
+function classicStreams(c: Classic) {
+  return c.files.map(([file, height]) => ({
+    name: 'Cine clásico',
+    title: `${height}p`,
+    url: `https://archive.org/download/${encodeURIComponent(c.item)}/${encodeURIComponent(file)}`,
+    behaviorHints: { yammboFree: true, yammboWatch: true, yammboQuality: `${height}p` },
+  }));
 }
+
+const classicByItem = (item: string) => CLASSICS.find((c) => c.item === item);
 
 async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | []> {
   return Promise.race([p, new Promise<any>((resolve) => setTimeout(() => resolve([]), ms))]);
@@ -385,15 +338,10 @@ async function ytStreams(videoId: string, origin: string) {
   });
   return [{
     name: 'YouTube',
-    title: 'YouTube · oficial · Gratis',
+    title: 'Gratis',
     url: `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`,
     behaviorHints: { yammboEmbed: true, yammboFree: true },
   }];
-}
-
-function legalStreams(id: string) {
-  const item = LEGAL.find((x) => x.id === id);
-  return item ? [{ name: item.name, title: 'Abrir en la web oficial · Gratis', externalUrl: item.url }] : [];
 }
 
 export async function handleExtras(request: Request, env: Env, path: string): Promise<Response> {
@@ -406,13 +354,13 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
   if (path === '/manifest.json') {
     return json({
       id: 'com.yammbo.extras',
-      version: '1.0.0',
+      version: '1.1.0',
       name: 'Yammbo Extras',
-      description: 'YouTube oficial, clásicos de dominio público y servicios gratis legales. El vídeo se reproduce en tu navegador; no pasa por el VPS.',
+      description: 'Películas, series, anime y documentales gratis en español, y cine clásico.',
       logo: 'https://yammbo.tv/images/yambo-icon.png',
       resources: ['catalog', 'meta', 'stream'],
       types: ['movie', 'series'],
-      idPrefixes: ['extras:', 'yt', 'archive', 'legal', 'comx'],
+      idPrefixes: ['extras:', 'yt', 'archive', 'comx'],
       catalogs: CATALOGS.map((c) => ({ type: c.type, id: c.id, name: c.name, extra: [{ name: 'search' }, { name: 'skip' }] })),
       behaviorHints: { configurable: false, configurationRequired: false },
     }, 200, CACHE_TTL);
@@ -424,10 +372,7 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
     if (!cat) return json({ metas: [] }, 404);
     const extra = new URLSearchParams(m[3] || '');
     try {
-      let metas = [];
-      if (cat.yt) metas = await ytCatalog(cat.yt, extra);
-      else if (cat.archive) metas = await archiveCatalog(extra);
-      else if (cat.legal) metas = legalCatalog();
+      const metas = cat.yt ? await ytCatalog(cat.yt, extra) : pageOf(CLASSICS, extra).map(classicMeta);
       return json({ metas }, 200, CACHE_TTL);
     } catch (e) {
       console.error('extras catalog', e);
@@ -443,13 +388,13 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
       const meta = await ytMetaById(raw.slice(3), type);
       return meta ? json({ meta }, 200, CACHE_TTL) : json({ meta: null }, 404);
     }
-    if (raw.startsWith('archive:')) {
-      const meta = await archiveMeta(raw.slice(8));
+    if (raw.startsWith('ytlist:')) {
+      const meta = await ytSeriesByKey(raw.slice(7)).catch(() => null);
       return meta ? json({ meta }, 200, CACHE_TTL) : json({ meta: null }, 404);
     }
-    if (raw.startsWith('legal:')) {
-      const item = LEGAL.find((x) => x.id === raw);
-      return item ? json({ meta: { id: ID_PREFIX + raw, type: 'movie', name: item.name, description: item.desc, releaseInfo: 'Gratis', genres: ['Gratis'] } }) : json({ meta: null }, 404);
+    if (raw.startsWith('archive:')) {
+      const classic = classicByItem(raw.slice(8));
+      return classic ? json({ meta: classicMeta(classic) }, 200, CACHE_TTL) : json({ meta: null }, 404);
     }
     return json({ meta: null }, 404);
   }
@@ -459,8 +404,10 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
     const raw = unpump(m[2]);
     try {
       if (raw.startsWith('yt:')) return json({ streams: await ytStreams(raw.slice(3), new URL(request.url).origin) }, 200, 600);
-      if (raw.startsWith('archive:')) return json({ streams: await archiveStreams(raw.slice(8)) }, 200, 600);
-      if (raw.startsWith('legal:')) return json({ streams: legalStreams(raw) }, 200, 600);
+      if (raw.startsWith('archive:')) {
+        const classic = classicByItem(raw.slice(8));
+        return json({ streams: classic ? classicStreams(classic) : [] }, 200, 600);
+      }
       if (raw.startsWith('comx:')) {
         const parsed = parseComx(raw);
         const origin = new URL(request.url).origin;

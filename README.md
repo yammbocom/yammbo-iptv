@@ -5,7 +5,7 @@ Cloudflare Worker serving two Stremio addons for Yammbo TV:
 | Route | Addon |
 | --- | --- |
 | `/iptv/*` | Live TV from the public iptv-org list |
-| `/extras/*` | Official YouTube catalogs, Archive.org classics, legal free-service links and fallback streams for CO-MX ids |
+| `/extras/*` | YouTube films, documentaries and complete series, classic films and fallback streams for CO-MX ids |
 
 The video plays in the viewer's browser. The Worker serves JSON; only provider
 HLS is proxied (to inject `Referer`/`Origin`). No VPS is involved.
@@ -22,21 +22,25 @@ type catalogs rank higher resolution first.
 
 ## YouTube data
 
-`scripts/build-youtube.mjs` uses only curated official/licensed channels:
-channel RSS, title filter, `oEmbed` embeddability, duration when available.
-It writes `youtube.json`. No API key is used; datacenter runners cannot read
-duration, so videos are accepted when embeddable and the runner lacks duration.
+`scripts/build-youtube.mjs` writes `youtube.json` (`version: 2`) without an API
+key. Films and documentaries come from the channels listed in the script; series
+and anime from the playlists in `scripts/youtube-series.mjs`, grouped as one show
+with numbered episodes. Each film (and a sample of every playlist) is checked on
+the embed page as `yammbo.tv`; what YouTube does not let us embed is left out.
+Films use their 16:9 thumbnail, series the poster of their IMDb id.
+
+If a run finds too little, the previous file is published again.
 
 ## Extras addon
 
 - `GET /extras/manifest.json`
 - Catalogs: `extra-yt-movies`, `extra-yt-anime`, `extra-yt-series`,
-  `extra-yt-docs`, `extra-archive`, `extra-legal`
+  `extra-yt-docs`, `extra-archive` (`src/extras/classics.ts`, picked by hand)
 - `GET /extras/meta/(movie|series)/<id>.json`
 - `GET /extras/stream/(movie|series)/<id>.json`
 - `GET /extras/hls?u=<b64url>&r=<b64 referer>&o=<b64 origin>`
 
-ID prefixes: `extras:`, `yt`, `archive`, `legal`, `comx`.
+ID prefixes: `extras:` (`yt:`, `ytlist:`, `archive:`, `comx:`).
 Provider order for `comx`: PelisPlus, LaMovie, Latanime, Cuevana. They run in
 parallel with a 22 s cap and Range/video validation; up to 24 streams.
 
@@ -82,5 +86,5 @@ npm install
   parameter.
 - Cuevana/VOE can return 403 by network; PelisPlus is first.
 - Proxy has no URL signing, host allowlist, segment cache or per-IP limits.
-- YouTube may include clips when duration is unavailable.
-- Archive catalog is often SD (OGV/WebM/MP4).
+- YouTube applies its own country blocks; the build only sees the runner's.
+- Some classics are only available in 480p.
