@@ -9,6 +9,7 @@ import { extraer as latanimeStreams } from './latanime/extractor.js';
 import { withWorkingStreams } from './shared/validate.js';
 import { CLASSICS, type Classic } from './classics';
 import { TMDB } from './tmdb';
+import { FILMS, FILM_CHANNEL, HIDDEN_SERIES, SLIDES } from './home';
 
 interface Env {
   YT_DATA_URL: string;
@@ -99,6 +100,7 @@ function pageOf(list: any[], extra: URLSearchParams): any[] {
 }
 
 function ytMeta(item: any, type: string) {
+  const film = FILMS[item.id];
   return {
     id: pump(item.id),
     type,
@@ -106,8 +108,10 @@ function ytMeta(item: any, type: string) {
     poster: item.thumb,
     posterShape: 'landscape',
     background: item.thumb,
-    description: item.category === 'docs' ? 'Documental completo en español.' : 'Película completa en español.',
+    description: film ? film.desc : item.category === 'docs' ? 'Documental completo en español.' : 'Película completa en español.',
     runtime: durationLabel(item.duration) || undefined,
+    releaseInfo: film ? String(film.year) : undefined,
+    genres: film ? film.genres : undefined,
   };
 }
 
@@ -225,6 +229,85 @@ function classicStreams(c: Classic) {
     url: `https://archive.org/download/${encodeURIComponent(c.item)}/${encodeURIComponent(file)}`,
     behaviorHints: { yammboFree: true, yammboWatch: true, yammboQuality: `${height}p` },
   }));
+}
+
+// Front page of the web app: carousel slides plus one row per kind, and no title
+// twice. `play` is the video "Watch now" opens (first episode in a series).
+const ROW_SIZE = 30;
+
+async function homePage() {
+  const d = await ytData({ YT_DATA_URL: (globalThis as any).YT_DATA_URL });
+  const series = (d.series || []).filter((s: any) => !HIDDEN_SERIES.includes(s.key));
+  const used = new Set<string>();
+
+  const hero = SLIDES.map((slide) => {
+    let meta: any = null;
+    let play = '';
+    let episodes: number | undefined;
+    if (slide.kind === 'series') {
+      const s = series.find((x: any) => x.key === slide.ref);
+      if (!s || !s.videos.length) return null;
+      meta = seriesMeta(s);
+      const first = s.videos.reduce((a: any, b: any) => (b.s - a.s || b.e - a.e) < 0 ? b : a);
+      play = pump(first.id);
+      episodes = s.videos.length;
+    } else if (slide.kind === 'classic') {
+      const c = classicByItem(slide.ref);
+      if (!c) return null;
+      meta = classicMeta(c);
+      play = meta.id;
+    } else {
+      const item = d.items.find((x: any) => x.id === slide.ref);
+      if (!item) return null;
+      meta = ytMeta(item, 'movie');
+      play = meta.id;
+    }
+    used.add(meta.id);
+    return {
+      id: meta.id,
+      type: meta.type,
+      name: meta.name,
+      description: slide.desc || meta.description,
+      releaseInfo: meta.releaseInfo,
+      runtime: meta.runtime,
+      genres: meta.genres,
+      episodes,
+      play,
+      kind: slide.kind,
+      image: slide.image,
+      imageSmall: slide.imageSmall,
+      focus: slide.focus,
+    };
+  }).filter(Boolean);
+
+  const card = ({ id, type, name, poster, posterShape }: any) => ({ id, type, name, poster, posterShape });
+  const row = (key: string, catalog: string | null, metas: any[]) => ({
+    key,
+    catalog,
+    type: metas[0]?.type,
+    items: metas.filter((m) => !used.has(m.id)).slice(0, ROW_SIZE).map(card),
+  });
+
+  // Documentaries come channel by channel: deal them out so the row mixes both.
+  const byChannel = new Map<string, any[]>();
+  for (const x of d.items) {
+    if (x.category === 'docs') byChannel.set(x.channel, [...(byChannel.get(x.channel) || []), x]);
+  }
+  const piles = [...byChannel.values()];
+  const docs: any[] = [];
+  for (let i = 0; docs.length < ROW_SIZE * 2 && piles.some((p) => i < p.length); i++) {
+    for (const p of piles) if (i < p.length) docs.push(p[i]);
+  }
+
+  const rows = [
+    row('films', null, d.items.filter((x: any) => x.category === 'movies' && x.channel === FILM_CHANNEL).map((x: any) => ytMeta(x, 'movie'))),
+    row('series', 'extra-yt-series', series.filter((s: any) => s.category === 'series').map(seriesMeta)),
+    row('anime', 'extra-yt-anime', series.filter((s: any) => s.category === 'anime').map(seriesMeta)),
+    row('docs', 'extra-yt-docs', docs.map((x) => ytMeta(x, 'movie'))),
+    row('classics', 'extra-archive', CLASSICS.map(classicMeta)),
+  ].filter((r) => r.items.length > 0);
+
+  return { hero, rows };
 }
 
 const classicByItem = (item: string) => CLASSICS.find((c) => c.item === item);
@@ -398,6 +481,15 @@ export async function handleExtras(request: Request, env: Env, path: string): Pr
     } catch (e) {
       console.error('extras official', e);
       return json({ titles: {} }, 503);
+    }
+  }
+
+  if (path === '/home.json') {
+    try {
+      return json(await homePage(), 200, CACHE_TTL);
+    } catch (e) {
+      console.error('extras home', e);
+      return json({ hero: [], rows: [] }, 503);
     }
   }
 

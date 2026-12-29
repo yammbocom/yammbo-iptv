@@ -1,0 +1,40 @@
+// Hand-picked front page: the slides of the carousel and what its rows leave out.
+// Every YouTube id here belongs to a channel whose owner was checked.
+
+// NetMovies en español, the distributor's own channel.
+export const FILM_CHANNEL = 'UCLIPxE1nQC-mv3Mx3HusUoA';
+
+// YouTube films with a proper synopsis (their feed only brings the title).
+export const FILMS: Record<string, { year: number; genres: string[]; desc: string }> = {
+  '1VSilc-1Jkc': {
+    year: 1997, genres: ['Ciencia ficción', 'Suspense'],
+    desc: 'Seis desconocidos despiertan en un laberinto de habitaciones cúbicas, algunas con trampas mortales, y tienen que encontrar juntos la salida.',
+  },
+  'muzssoXPq5E': {
+    year: 2008, genres: ['Romance', 'Drama'],
+    desc: 'Un compositor de anuncios viaja a Londres para la boda de su hija y conoce a una mujer que le cambia los planes. Con Dustin Hoffman y Emma Thompson.',
+  },
+};
+
+// Compressed copies (1920 and 960 px): the originals weigh up to 1 MB each.
+const art = (name: string) => ({
+  image: `https://yammbo.tv/images/home/${name}.webp`,
+  imageSmall: `https://yammbo.tv/images/home/${name}-s.webp`,
+});
+
+// `focus` is the CSS object-position that keeps the faces in a narrow crop.
+export const SLIDES = [
+  { kind: 'series', ref: 'betty-la-fea', ...art('betty-la-fea'), focus: '60% 30%' },
+  { kind: 'film', ref: '1VSilc-1Jkc', ...art('el-cubo'), focus: '50% 50%' },
+  { kind: 'series', ref: 'pokemon', ...art('pokemon'), focus: '52% 40%' },
+  { kind: 'film', ref: 'muzssoXPq5E', ...art('la-ultima-oportunidad'), focus: '70% 30%' },
+  { kind: 'classic', ref: 'charade-1963-cary-grant-audrey-hepburn-walter-matthau-1080p-reup', ...art('charada'), focus: '50% 25%' },
+  { kind: 'series', ref: 'la-patrona', ...art('la-patrona'), focus: '66% 30%' },
+  {
+    kind: 'doc', ref: 'hqbMhHCdEDA', ...art('mar-del-norte'), focus: '78% 40%',
+    desc: 'Cómo se vive el invierno en las islas del mar del Norte, entre tormentas y mareas. Un documental de DW.',
+  },
+];
+
+// Its uploader could not be confirmed: still in Discover, not on the front page.
+export const HIDDEN_SERIES = ['sinu'];
