@@ -9,7 +9,7 @@ import { extraer as latanimeStreams } from './latanime/extractor.js';
 import { withWorkingStreams } from './shared/validate.js';
 import { CLASSICS, type Classic } from './classics';
 import { TMDB } from './tmdb';
-import { FILMS, FILM_CHANNEL, HIDDEN_SERIES, SLIDES } from './home';
+import { FILMS, FILM_CHANNEL, CLASSIC_ROWS, HIDDEN_SERIES, SLIDES } from './home';
 
 interface Env {
   YT_DATA_URL: string;
@@ -299,12 +299,23 @@ async function homePage() {
     for (const p of piles) if (i < p.length) docs.push(p[i]);
   }
 
+  const classics = new Map<string, any[]>();
+  for (const c of CLASSICS) {
+    const place = CLASSIC_ROWS.find(([, genres]) => genres.some((g) => c.genres.includes(g)));
+    if (place) classics.set(place[0], [...(classics.get(place[0]) || []), classicMeta(c)]);
+  }
+  const classicRow = (key: string) => row(key, 'extra-archive', classics.get(key) || []);
+
   const rows = [
     row('films', null, d.items.filter((x: any) => x.category === 'movies' && x.channel === FILM_CHANNEL).map((x: any) => ytMeta(x, 'movie'))),
     row('series', 'extra-yt-series', series.filter((s: any) => s.category === 'series').map(seriesMeta)),
-    row('anime', 'extra-yt-anime', series.filter((s: any) => s.category === 'anime').map(seriesMeta)),
+    classicRow('classicHorror'),
     row('docs', 'extra-yt-docs', docs.map((x) => ytMeta(x, 'movie'))),
-    row('classics', 'extra-archive', CLASSICS.map(classicMeta)),
+    classicRow('classicComedy'),
+    row('anime', 'extra-yt-anime', series.filter((s: any) => s.category === 'anime').map(seriesMeta)),
+    classicRow('classicNoir'),
+    classicRow('classicAdventure'),
+    classicRow('classicDrama'),
   ].filter((r) => r.items.length > 0);
 
   return { hero, rows };

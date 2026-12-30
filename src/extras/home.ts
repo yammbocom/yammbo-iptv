@@ -37,5 +37,16 @@ export const SLIDES = [
   },
 ];
 
+// Classics by genre. A film sits in the first row that names one of its genres;
+// Suspense goes last so that the thrillers with a clearer genre are placed first.
+export const CLASSIC_ROWS: [string, string[]][] = [
+  ['classicHorror', ['Terror', 'Ciencia ficción']],
+  ['classicNoir', ['Cine negro']],
+  ['classicComedy', ['Comedia', 'Musical']],
+  ['classicAdventure', ['Aventura', 'Oeste', 'Animación', 'Familiar']],
+  ['classicDrama', ['Drama', 'Romance']],
+  ['classicNoir', ['Suspense']],
+];
+
 // Its uploader could not be confirmed: still in Discover, not on the front page.
 export const HIDDEN_SERIES = ['sinu'];
