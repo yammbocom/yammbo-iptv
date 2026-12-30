@@ -16,7 +16,7 @@ export const CLASSICS: Classic[] = [
   {
     tt: "tt0056923", name: "Charada", year: 1963, min: 113, genres: ["Suspense", "Romance"],
     desc: "Tras la muerte de su marido, una mujer descubre en París que varios hombres buscan una fortuna que ella no sabía que tenía. Con Audrey Hepburn y Cary Grant.",
-    item: "charade-1963-cary-grant-audrey-hepburn-walter-matthau-1080p-reup", files: [["Charade (1963) [720p Blu-Ray Rip].mp4", 720]],
+    item: "charade-1963-cary-grant-audrey-hepburn-walter-matthau-1080p-reup", files: [["Charade (1963) [720p Blu-Ray Rip].ia.mp4", 720]],
   },
   {
     tt: "tt0051744", name: "La mansión de la colina embrujada", year: 1959, min: 75, genres: ["Terror"],
@@ -51,7 +51,7 @@ export const CLASSICS: Classic[] = [
   {
     tt: "tt0058700", name: "El último hombre sobre la Tierra", year: 1964, min: 87, genres: ["Terror", "Ciencia ficción"],
     desc: "El único superviviente de una plaga se defiende cada noche de los infectados. Con Vincent Price.",
-    item: "the-last-man-on-earth-1964_20251031", files: [["The Last Man on Earth - 1964/The Last Man on Earth - 1964.mp4", 824]],
+    item: "the-last-man-on-earth-1964_20251031", files: [["The Last Man on Earth - 1964/The Last Man on Earth - 1964.ia.mp4", 824]],
   },
   {
     tt: "tt0010323", name: "El gabinete del doctor Caligari", year: 1920, min: 74, genres: ["Terror", "Cine mudo"],
@@ -91,7 +91,7 @@ export const CLASSICS: Classic[] = [
   {
     tt: "tt0038057", name: "Perversidad", year: 1945, min: 102, genres: ["Cine negro"],
     desc: "Un cajero aficionado a la pintura se enamora de una mujer que solo quiere su dinero. Dirigida por Fritz Lang.",
-    item: "scarlet-street-1945_202511", files: [["Scarlet Street (1945)/mp4/Scarlet Street - 1945.mp4", 720]],
+    item: "scarlet-street-1945_202511", files: [["Scarlet Street (1945)/mp4/Scarlet Street - 1945.ia.mp4", 720]],
   },
   {
     tt: "tt0045877", name: "El autoestopista", year: 1953, min: 71, genres: ["Cine negro", "Suspense"],
@@ -116,7 +116,7 @@ export const CLASSICS: Classic[] = [
   {
     tt: "tt0046414", name: "La burla del diablo", year: 1953, min: 89, genres: ["Aventura", "Comedia"],
     desc: "Un grupo de timadores espera en Italia un barco hacia África para hacerse con unas minas de uranio. Con Humphrey Bogart.",
-    item: "beat-the-devil-1953-action-adventure-comedy-full-length-film", files: [["Beat the Devil (1953) Action, Adventure, Comedy Full Length Film.mp4", 1080]],
+    item: "beat-the-devil-1953-action-adventure-comedy-full-length-film", files: [["Beat the Devil (1953) Action, Adventure, Comedy Full Length Film.ia.mp4", 1080]],
   },
   {
     tt: "tt0041509", name: "El inspector general", year: 1949, min: 102, genres: ["Musical", "Comedia"],

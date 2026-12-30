@@ -28,7 +28,8 @@ export const SLIDES = [
   { kind: 'film', ref: '1VSilc-1Jkc', ...art('el-cubo'), focus: '50% 50%' },
   { kind: 'series', ref: 'pokemon', ...art('pokemon'), focus: '52% 40%' },
   { kind: 'film', ref: 'muzssoXPq5E', ...art('la-ultima-oportunidad'), focus: '70% 30%' },
-  { kind: 'classic', ref: 'charade-1963-cary-grant-audrey-hepburn-walter-matthau-1080p-reup', ...art('charada'), focus: '50% 25%' },
+  // Light enough (0.1 MB/s) for the slow half of archive.org's mirrors; Charade was not.
+  { kind: 'classic', ref: 'his_girl_friday', ...art('luna-nueva'), focus: '62% 25%' },
   { kind: 'series', ref: 'la-patrona', ...art('la-patrona'), focus: '66% 30%' },
   {
     kind: 'doc', ref: 'hqbMhHCdEDA', ...art('mar-del-norte'), focus: '78% 40%',
